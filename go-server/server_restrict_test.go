@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"nats-explorer/internal/auth"
+	"nats-explorer/internal/settings"
 )
 
 // An account narrowed to some connections sees those and no others: in the
@@ -185,6 +186,71 @@ func TestServerRestrictedBundleAndURLPasswords(t *testing.T) {
 		if st, _ := call(step.who, step.method, "/api/bundle/"+made.ID, js, ""); st != step.want {
 			t.Fatalf("%s %s: %d, want %d", step.who, step.method, st, step.want)
 		}
+	}
+}
+
+// The saved connections: a viewer gets them without credentials, an account
+// narrowed to some connections gets and saves only those.
+func TestServerSavedConnectionsPerAccount(t *testing.T) {
+	users, err := auth.ParseUsers(strings.NewReader(
+		"ops:admin:" + mustBcrypt(t, "pw") + "\neve:viewer:" + mustBcrypt(t, "pw") + "\nlab:admin:" + mustBcrypt(t, "pw") + ":lab*\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	store, err := settings.Open(dir, settings.NewSecretStore(dir, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestServer(t, serverConfig{users: users, settings: store})
+	as := func(who string) *apiClient { return &apiClient{t: t, base: srv.URL, basic: who + ":pw"} }
+	read := func(who string) string {
+		t.Helper()
+		var got struct {
+			Entries map[string]json.RawMessage `json:"entries"`
+		}
+		if st := as(who).do("GET", "/api/settings", nil, &got); st != 200 {
+			t.Fatalf("%s: %d", who, st)
+		}
+		return string(got.Entries["ne.connections.v2"])
+	}
+	const key = "/api/settings/ne.connections.v2"
+	type list []map[string]string
+	prod := map[string]string{"id": "p1", "name": "prod", "pass": "prod-pw"}
+	if st := as("ops").do("PUT", key, list{prod, {"id": "l1", "name": "lab-1", "pass": "lab-pw"}}, nil); st != 200 {
+		t.Fatalf("save: %d", st)
+	}
+	if got := read("eve"); strings.Contains(got, "-pw") || !strings.Contains(got, "prod") {
+		t.Fatalf("a viewer reads %s", got)
+	}
+	if got := read("lab"); strings.Contains(got, "prod") || !strings.Contains(got, "lab-pw") {
+		t.Fatalf("lab reads %s", got)
+	}
+	for _, bad := range []list{
+		{prod},
+		{{"id": "p1", "name": "lab-2"}},
+		{{"id": "p1", "ID": "l1", "name": "lab-2"}},
+	} {
+		if st := as("lab").do("PUT", key, bad, nil); st != 403 {
+			t.Fatalf("lab saved %v: %d", bad, st)
+		}
+	}
+	if st := as("lab").do("PUT", key, list{{"id": "l2", "name": "lab-2", "pass": "new-pw"}}, nil); st != 200 {
+		t.Fatalf("lab could not save its own: %d", st)
+	}
+	if got := read("ops"); !strings.Contains(got, "prod-pw") || !strings.Contains(got, "new-pw") || strings.Contains(got, "lab-1") {
+		t.Fatalf("after lab saved, ops reads %s", got)
+	}
+	for _, entry := range []string{"ne.historyDb.v1", "ne.alerts.v1", "ne.alerts.maintenance.v1", "ne.schemas.v1", "ne.connections.v2"} {
+		if st := as("lab").do("DELETE", "/api/settings/"+entry, nil, nil); st != 403 {
+			t.Fatalf("lab deleted %s: %d", entry, st)
+		}
+	}
+	if st := as("lab").do("PUT", "/api/settings/ne.historyDb.v1", map[string]bool{"enabled": false}, nil); st != 403 {
+		t.Fatalf("lab changed what the history records: %d", st)
+	}
+	if st := as("lab").do("PUT", "/api/settings/ne.bookmarks.v1", []string{}, nil); st != 200 {
+		t.Fatalf("lab could not save a bookmark: %d", st)
 	}
 }
 

@@ -10,7 +10,7 @@ import './index.css';
  * been copied into localStorage.
  */
 async function start() {
-  const hydrated = await bootstrapStorage().catch(() => true);
+  await bootstrapStorage().catch(() => true);
   const [{ default: App }, { toast }] = await Promise.all([import('./App'), import('./components/ui/Toast')]);
   setPersistErrorHandler(message => toast.error('Settings not saved', message));
   ReactDOM.createRoot(document.getElementById('root')!).render(
@@ -18,15 +18,11 @@ async function start() {
       <App />
     </React.StrictMode>,
   );
-  if (!hydrated) {
-    // A login was required: hydrate once the user is in, then re-read the stores.
-    const unsub = useAuth.subscribe((s, prev) => {
-      if (s.authenticated && !prev.authenticated) {
-        unsub();
-        bootstrapStorage().then(rehydrate);
-      }
-    });
-  }
+  // Hydrate again after every login: what the backend hands out depends on the
+  // account, a viewer for one gets the connections without their credentials.
+  useAuth.subscribe((s, prev) => {
+    if (s.authenticated && !prev.authenticated) bootstrapStorage().then(rehydrate);
+  });
 }
 
 async function rehydrate() {

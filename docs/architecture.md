@@ -394,7 +394,7 @@ Allowed endpoints: `varz`, `connz`, `routez`, `subsz`, `jsz`, `healthz`, `accoun
 | Browser against a shared server | `localStorage` of that browser (`ne.*` keys) | same, unencrypted |
 | Desktop app, or server with `STORAGE_DIR` | `settings.json` in the config dir, served by `GET/PUT/DELETE /api/settings[/{key}]`; the UI copies the entries into `localStorage` at start-up and writes through on every change | OS keyring via `zalando/go-keyring`, fallback `secrets.json` (0600); merged back into the connection list on read |
 
-The same file keeps the sessions and the personal tokens under `ne.auth.*`. The settings API neither returns nor accepts these entries: a session key is the value of the login cookie.
+The same file keeps the sessions and the personal tokens under `ne.auth.*`. The settings API neither returns nor accepts these entries: a session key is the value of the login cookie. Of the saved connections a viewer gets no credentials, and an account narrowed to some connections reads and writes only those; what it saves is merged with the ones it does not see.
 
 `GET /api/app` tells the UI which mode applies (`mode`, `storage`, `secrets`, `configDir`, `version`, `historyDb`).
 

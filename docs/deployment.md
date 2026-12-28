@@ -94,6 +94,7 @@ On Windows, run `nats-explorer.exe` from the extracted folder or wrap it with [N
 
 - The backend talks to NATS with the credentials the UI sends; the web UI stores them in the browser's local storage without encryption. Put the UI behind `AUTH_TOKEN` and TLS (reverse proxy) when it is reachable by others.
 - With `STORAGE_DIR`, credentials go to the keyring or a `secrets.json` readable only by the service user.
+- With `STORAGE_DIR`, the credentials of the saved connections are readable by every admin account that may use the connection, because its browser connects with them; viewers do not get them.
 - Prefer the login fields of the connection dialog to a login in the server URL (`nats://user:pass@host`). The server shows such a URL with `xxxxx` in place of the secret, but versions up to 0.7.1 did not: support bundles they exported may contain it.
 - Websocket upgrades are accepted from the same host and loopback origins only.
 

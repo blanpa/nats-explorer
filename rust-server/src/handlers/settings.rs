@@ -6,12 +6,15 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use bytes::Bytes;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::task::block_in_place;
 
-use crate::http::{ApiResult, bad_request, error, internal, json as answer, not_found, success};
+use crate::auth::{Identity, Role};
+use crate::http::{
+    ApiError, ApiResult, Caller, bad_request, error, internal, json as answer, not_found, success,
+};
 use crate::server::App;
-use crate::settings::Settings;
+use crate::settings::{CONNECTIONS_KEY, Settings};
 
 const MAX_BYTES: usize = 4 << 20;
 
@@ -21,11 +24,52 @@ fn server_owned(key: &str) -> bool {
     key.starts_with(crate::auth::SETTINGS_PREFIX)
 }
 
-fn refuse_server_owned(key: &str) -> ApiResult<()> {
+/// Entries that say what the server does for everybody. They have an API of
+/// their own; an account narrowed to some connections does not write them.
+fn installation_wide(key: &str) -> bool {
+    key == crate::history::persistence::SETTINGS_KEY
+        || key.starts_with("ne.alerts.")
+        || key.starts_with("ne.schemas.")
+}
+
+fn may_write(id: &Identity, key: &str) -> ApiResult<()> {
     if server_owned(key) {
         return error(StatusCode::FORBIDDEN, "this entry belongs to the server");
     }
+    if id.is_restricted() && installation_wide(key) {
+        return error(
+            StatusCode::FORBIDDEN,
+            "this account may not change what holds for every connection",
+        );
+    }
     Ok(())
+}
+
+/// Parts saved connections into those an account may use and the others.
+fn split(id: &Identity, saved: Value) -> (Vec<Value>, Vec<Value>) {
+    let all = match saved {
+        Value::Array(all) => all,
+        _ => Vec::new(),
+    };
+    let text = |c: &Value, key: &str| c[key].as_str().unwrap_or("").to_string();
+    all.into_iter()
+        .partition(|c| id.allows(&text(c, "id"), &text(c, "name")))
+}
+
+/// What an account narrowed to some connections stores when it saves its
+/// list: the connections it does not see stay as they are.
+fn narrowed(id: &Identity, wanted: Value, stored: Value) -> Result<Value, &'static str> {
+    let (mut mine, foreign) = split(id, wanted);
+    if !foreign.is_empty() {
+        return Err("this account may not save a connection under that name");
+    }
+    let (_, hidden) = split(id, stored);
+    let taken = |c: &Value| c["id"].is_string() && hidden.iter().any(|h| h["id"] == c["id"]);
+    if mine.iter().any(taken) {
+        return Err("this account may not replace that connection");
+    }
+    mine.extend(hidden);
+    Ok(Value::Array(mine))
 }
 
 fn store(app: &App) -> ApiResult<&Settings> {
@@ -34,24 +78,57 @@ fn store(app: &App) -> ApiResult<&Settings> {
         .ok_or_else(|| not_found("not found"))
 }
 
-pub async fn all(State(app): State<Arc<App>>) -> ApiResult {
-    let mut entries = block_in_place(|| store(&app)?.all().map_err(internal))?;
+/// The entries the caller may see: the credentials of the saved connections
+/// go to admins, and an account narrowed to some connections gets only those.
+pub async fn all(State(app): State<Arc<App>>, Caller(id): Caller) -> ApiResult {
+    let store = store(&app)?;
+    let mut entries = block_in_place(|| store.all()).map_err(internal)?;
     entries.retain(|key, _| !server_owned(key));
+    if let Some(saved) = entries.get_mut(CONNECTIONS_KEY) {
+        if id.role != Role::Admin {
+            *saved = store.get(CONNECTIONS_KEY).unwrap_or_default();
+        }
+        if id.is_restricted() {
+            *saved = Value::Array(split(&id, saved.take()).0);
+        }
+    }
     answer(json!({ "entries": entries }))
 }
 
-pub async fn put(State(app): State<Arc<App>>, Path(key): Path<String>, body: Bytes) -> ApiResult {
-    refuse_server_owned(&key)?;
+pub async fn put(
+    State(app): State<Arc<App>>,
+    Caller(id): Caller,
+    Path(key): Path<String>,
+    body: Bytes,
+) -> ApiResult {
+    may_write(&id, &key)?;
     if body.len() > MAX_BYTES {
         return error(StatusCode::PAYLOAD_TOO_LARGE, "setting too large");
     }
-    let value = serde_json::from_slice(&body).map_err(bad_request)?;
-    block_in_place(|| store(&app)?.set(&key, value).map_err(bad_request))?;
+    let mut value: Value = serde_json::from_slice(&body).map_err(bad_request)?;
+    let store = store(&app)?;
+    if id.is_restricted() && key == CONNECTIONS_KEY {
+        let mut stored = block_in_place(|| store.all()).map_err(internal)?;
+        let stored = stored.remove(CONNECTIONS_KEY).unwrap_or_default();
+        value =
+            narrowed(&id, value, stored).map_err(|e| ApiError(StatusCode::FORBIDDEN, e.into()))?;
+    }
+    block_in_place(|| store.set(&key, value)).map_err(bad_request)?;
     success()
 }
 
-pub async fn delete(State(app): State<Arc<App>>, Path(key): Path<String>) -> ApiResult {
-    refuse_server_owned(&key)?;
+pub async fn delete(
+    State(app): State<Arc<App>>,
+    Caller(id): Caller,
+    Path(key): Path<String>,
+) -> ApiResult {
+    may_write(&id, &key)?;
+    if id.is_restricted() && key == CONNECTIONS_KEY {
+        return error(
+            StatusCode::FORBIDDEN,
+            "this account may not change what holds for every connection",
+        );
+    }
     block_in_place(|| store(&app)?.delete(&key).map_err(bad_request))?;
     success()
 }
