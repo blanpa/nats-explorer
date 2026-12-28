@@ -32,6 +32,9 @@ use tokens::Token;
 
 const COOKIE: &str = "ne_session";
 const SESSION_TTL: Duration = Duration::from_secs(24 * 3600);
+/// Begins the settings entries of this module. They hold session keys, so the
+/// settings API neither shows nor takes them.
+pub const SETTINGS_PREFIX: &str = "ne.auth.";
 const SESSIONS_KEY: &str = "ne.auth.sessions.v1";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -504,6 +507,11 @@ pub async fn restrict(
         "/disconnect-all" => {
             return refuse(
                 "this account may only disconnect its own connections, one at a time".into(),
+            );
+        }
+        "/history/persistence" if req.method() != Method::GET => {
+            return refuse(
+                "this account may not change what the server records for every connection".into(),
             );
         }
         "/history" if req.method() == Method::DELETE && q.conn().is_empty() => {

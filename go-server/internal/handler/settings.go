@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 
+	"nats-explorer/internal/auth"
 	"nats-explorer/internal/settings"
 )
 
@@ -14,6 +16,10 @@ type SettingsHandler struct {
 	Store *settings.Store
 }
 
+// serverOwned are the entries that are not the browser's: the sessions and
+// the personal tokens, which whoever reads them could use or forge.
+func serverOwned(key string) bool { return strings.HasPrefix(key, auth.SettingsPrefix) }
+
 const maxSettingBytes = 4 << 20
 
 func (h *SettingsHandler) All(w http.ResponseWriter, r *http.Request) {
@@ -22,10 +28,19 @@ func (h *SettingsHandler) All(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	for key := range entries {
+		if serverOwned(key) {
+			delete(entries, key)
+		}
+	}
 	writeJSON(w, map[string]interface{}{"entries": entries})
 }
 
 func (h *SettingsHandler) Put(w http.ResponseWriter, r *http.Request) {
+	if serverOwned(urlParam(r, "key")) {
+		writeError(w, http.StatusForbidden, "this entry belongs to the server")
+		return
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxSettingBytes+1))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -43,6 +58,10 @@ func (h *SettingsHandler) Put(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *SettingsHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	if serverOwned(urlParam(r, "key")) {
+		writeError(w, http.StatusForbidden, "this entry belongs to the server")
+		return
+	}
 	if err := h.Store.Delete(urlParam(r, "key")); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

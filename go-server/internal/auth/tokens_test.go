@@ -22,6 +22,14 @@ func TestNarrowed(t *testing.T) {
 			t.Errorf("narrowed(%q) = %q", bad, got)
 		}
 	}
+	for _, c := range []struct {
+		connections []string
+		want        bool
+	}{{nil, false}, {[]string{"prod"}, false}, {[]string{"lab1", "prod"}, false}, {[]string{"lab1"}, true}} {
+		if got := maker.manages(Token{Connections: c.connections}); got != c.want {
+			t.Errorf("manages(%q) = %v", c.connections, got)
+		}
+	}
 	if got, _ := (Identity{}).narrowed([]string{"a,b"}); !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("an unrestricted maker: %q", got)
 	}

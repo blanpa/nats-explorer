@@ -394,6 +394,8 @@ Allowed endpoints: `varz`, `connz`, `routez`, `subsz`, `jsz`, `healthz`, `accoun
 | Browser against a shared server | `localStorage` of that browser (`ne.*` keys) | same, unencrypted |
 | Desktop app, or server with `STORAGE_DIR` | `settings.json` in the config dir, served by `GET/PUT/DELETE /api/settings[/{key}]`; the UI copies the entries into `localStorage` at start-up and writes through on every change | OS keyring via `zalando/go-keyring`, fallback `secrets.json` (0600); merged back into the connection list on read |
 
+The same file keeps the sessions and the personal tokens under `ne.auth.*`. The settings API neither returns nor accepts these entries: a session key is the value of the login cookie.
+
 `GET /api/app` tells the UI which mode applies (`mode`, `storage`, `secrets`, `configDir`, `version`, `historyDb`).
 
 With file storage the backend reads the saved connections at start and opens those flagged `autoConnect` (`autoconnect.go`), so a headless server collects history and metrics on its own. Payload decoder rules (`ne.decoders.v1`) travel the same way as the other settings.

@@ -30,9 +30,12 @@ type Store interface {
 }
 
 const (
-	sessionsKey = "ne.auth.sessions.v1"
-	tokensKey   = "ne.auth.tokens.v1"
-	tokenPrefix = "ne_"
+	// SettingsPrefix begins the settings entries of this package. They hold
+	// session keys, so the settings API neither shows nor takes them.
+	SettingsPrefix = "ne.auth."
+	sessionsKey    = SettingsPrefix + "sessions.v1"
+	tokensKey      = SettingsPrefix + "tokens.v1"
+	tokenPrefix    = "ne_"
 )
 
 // Token is a personal API token: the hash of it, never the token itself,
@@ -166,6 +169,15 @@ func (id Identity) narrowed(wanted []string) ([]string, error) {
 	return list, nil
 }
 
+// manages says whether a token is one the identity could have made.
+func (id Identity) manages(t Token) bool {
+	if !id.Restricted() {
+		return true
+	}
+	_, err := id.narrowed(t.Connections)
+	return len(t.Connections) > 0 && err == nil
+}
+
 // Tokens lists the tokens without their hashes.
 func (s *Service) Tokens() []Token {
 	s.mu.Lock()
@@ -230,7 +242,9 @@ func (s *Service) TokenRoutes(r chi.Router) {
 		if !admin(w, r) {
 			return
 		}
-		writeJSON(w, map[string]interface{}{"tokens": s.Tokens(), "supported": s.Mode() != "none" && s.store != nil})
+		id := FromContext(r.Context())
+		tokens := slices.DeleteFunc(s.Tokens(), func(t Token) bool { return !id.manages(t) })
+		writeJSON(w, map[string]interface{}{"tokens": tokens, "supported": s.Mode() != "none" && s.store != nil})
 	})
 	r.Post("/tokens", func(w http.ResponseWriter, r *http.Request) {
 		if !admin(w, r) {
@@ -268,7 +282,9 @@ func (s *Service) TokenRoutes(r chi.Router) {
 		if !admin(w, r) {
 			return
 		}
-		if !s.DeleteToken(chi.URLParam(r, "id")) {
+		tokenID, id := chi.URLParam(r, "id"), FromContext(r.Context())
+		foreign := slices.ContainsFunc(s.Tokens(), func(t Token) bool { return t.ID == tokenID && !id.manages(t) })
+		if foreign || !s.DeleteToken(tokenID) {
 			writeError(w, http.StatusNotFound, "no such token")
 			return
 		}

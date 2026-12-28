@@ -55,6 +55,12 @@ export function collectLocal(storage: StorageLike): Record<string, unknown> {
   return out;
 }
 
+/** Drops the copies of the server's own entries (sessions, tokens) that versions up to 0.7.1 handed out. */
+export function dropServerOwned(storage: Pick<Storage, 'length' | 'key' | 'removeItem'>): void {
+  const keys = Array.from({ length: storage.length }, (_, i) => storage.key(i));
+  for (const k of keys) if (k?.startsWith('ne.auth.')) storage.removeItem(k);
+}
+
 /** Writes backend entries into the storage the UI reads from. */
 export function seedLocal(storage: StorageLike, entries: Record<string, unknown>): number {
   let n = 0;
@@ -118,6 +124,7 @@ export async function bootstrapStorage(): Promise<boolean> {
   } catch {
     return true;
   }
+  dropServerOwned(localStorage);
   if (appInfo.storage !== 'file') return true;
   const res = await fetch(serverUrl('/api/settings'), { headers: headers() }).catch(() => null);
   if (!res) return true;

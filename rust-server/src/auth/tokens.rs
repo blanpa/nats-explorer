@@ -138,6 +138,7 @@ fn admin(id: &Identity) -> ApiResult<()> {
 pub async fn list(State(app): State<Arc<App>>, Caller(id): Caller) -> ApiResult {
     admin(&id)?;
     let mut tokens = app.auth.kept.lock().tokens.clone();
+    tokens.retain(|t| manages(&id, t));
     tokens.iter_mut().for_each(|t| t.hash.clear());
     tokens.sort_by_key(|t| std::cmp::Reverse(t.created));
     answer(json!({ "tokens": tokens, "supported": app.auth.keeps_tokens() }))
@@ -172,6 +173,11 @@ fn narrowed(id: &Identity, wanted: &[String]) -> Result<Vec<String>, String> {
     }
 }
 
+/// Whether a token is one the caller could have made.
+fn manages(id: &Identity, t: &Token) -> bool {
+    !id.is_restricted() || !t.connections.is_empty() && narrowed(id, &t.connections).is_ok()
+}
+
 pub async fn create(
     State(app): State<Arc<App>>,
     Caller(id): Caller,
@@ -194,7 +200,9 @@ pub async fn delete(
     Path(token): Path<String>,
 ) -> ApiResult {
     admin(&id)?;
-    if !app.auth.delete_token(&token) {
+    let foreign = |t: &Token| t.id == token && !manages(&id, t);
+    let foreign = app.auth.kept.lock().tokens.iter().any(foreign);
+    if foreign || !app.auth.delete_token(&token) {
         return Err(not_found("no such token"));
     }
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -219,6 +227,17 @@ mod tests {
         assert_eq!(made(&["lab*", "plant-1"]).unwrap(), ["lab*", "plant-1"]);
         for bad in ["prod", "lab,*", "lab1,prod", "plant-*", "plant-[!x]"] {
             assert!(made(&[bad]).is_err(), "{bad}");
+        }
+        for (list, want) in [
+            (vec![], false),
+            (vec!["lab1".to_string(), "prod".into()], false),
+            (vec!["lab1".into()], true),
+        ] {
+            let t = Token {
+                connections: list,
+                ..Default::default()
+            };
+            assert_eq!(manages(&maker, &t), want, "{:?}", t.connections);
         }
         assert_eq!(
             narrowed(&Identity::default(), &["a,b".into()]).unwrap(),

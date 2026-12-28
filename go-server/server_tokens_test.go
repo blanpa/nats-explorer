@@ -7,6 +7,38 @@ import (
 	"nats-explorer/internal/settings"
 )
 
+// The settings the browser mirrors never include the sessions and tokens:
+// a viewer who reads an admin's session key is that admin.
+func TestServerSettingsHideSessions(t *testing.T) {
+	dir := t.TempDir()
+	store, err := settings.Open(dir, settings.NewSecretStore(dir, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := []byte(mustBcrypt(t, "pw"))
+	users := []auth.User{{Name: "admin", Role: auth.RoleAdmin, Hash: hash}, {Name: "viewer", Role: auth.RoleViewer, Hash: hash}}
+	srv := newTestServer(t, serverConfig{users: users, settings: store})
+	admin := &apiClient{t: t, base: srv.URL, basic: "admin:pw"}
+	viewer := &apiClient{t: t, base: srv.URL, basic: "viewer:pw"}
+	if st := (&apiClient{t: t, base: srv.URL}).do("POST", "/api/login", map[string]string{"user": "admin", "password": "pw"}, nil); st != 200 {
+		t.Fatalf("login: %d", st)
+	}
+	admin.do("PUT", "/api/settings/ne.theme", "dark", nil)
+	for name, c := range map[string]*apiClient{"admin": admin, "viewer": viewer} {
+		var got struct {
+			Entries map[string]interface{} `json:"entries"`
+		}
+		if st := c.do("GET", "/api/settings", nil, &got); st != 200 || got.Entries["ne.theme"] != "dark" || len(got.Entries) != 1 {
+			t.Fatalf("%s reads %d %v", name, st, got.Entries)
+		}
+	}
+	for _, method := range []string{"PUT", "DELETE"} {
+		if st := admin.do(method, "/api/settings/ne.auth.sessions.v1", map[string]string{}, nil); st != 403 {
+			t.Fatalf("%s of the sessions: %d", method, st)
+		}
+	}
+}
+
 // Tokens are made by an admin, carry their own role, survive a restart of
 // the server with the sessions, and are refused once revoked.
 func TestServerTokensAndPersistedSessions(t *testing.T) {

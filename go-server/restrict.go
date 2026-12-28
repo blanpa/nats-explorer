@@ -49,6 +49,9 @@ func restrictConnections(store *connection.Store, basePath string) func(http.Han
 			case path == "/api/history" && r.Method == http.MethodDelete && r.URL.Query().Get("connId") == "":
 				refuse("this account may only clear the history of its own connections: name one")
 				return
+			case path == "/api/history/persistence" && r.Method != http.MethodGet:
+				refuse("this account may not change what the server records for every connection")
+				return
 			}
 			for _, c := range named {
 				if !id.AllowsConn(c, store.GetStatus(c).Name) {

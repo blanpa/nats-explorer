@@ -90,6 +90,9 @@ func TestServerRestrictedAccount(t *testing.T) {
 	if st := lab.do("DELETE", "/api/history", nil, nil); st != 403 {
 		t.Fatalf("lab cleared every history: %d", st)
 	}
+	if st := lab.do("PUT", "/api/history/persistence", map[string]interface{}{"enabled": false}, nil); st != 403 {
+		t.Fatalf("lab changed the persistence of every connection: %d", st)
+	}
 
 	// The socket says the same: only lab's connection, only lab's stats.
 	hdr := http.Header{}
