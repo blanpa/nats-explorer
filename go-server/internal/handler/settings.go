@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"nats-explorer/internal/auth"
+	"nats-explorer/internal/connection"
 	"nats-explorer/internal/history"
 	"nats-explorer/internal/settings"
 )
@@ -42,7 +43,10 @@ func (h *SettingsHandler) All(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if raw, ok := h.Store.Get(settings.ConnectionsKey); ok && id.Role != auth.RoleAdmin {
-		entries[settings.ConnectionsKey] = raw
+		if entries[settings.ConnectionsKey], err = withoutURLSecrets(raw); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	}
 	if raw, ok := entries[settings.ConnectionsKey]; ok && id.Restricted() {
 		mine, _, err := splitConnections(id, raw)
@@ -58,6 +62,35 @@ func (h *SettingsHandler) All(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, map[string]interface{}{"entries": entries})
+}
+
+// withoutURLSecrets takes the passwords and tokens out of the URLs of saved
+// connections (nats://user:secret@host), which the store keeps where they
+// are: it only sets the credential fields apart.
+func withoutURLSecrets(raw json.RawMessage) (json.RawMessage, error) {
+	var all []map[string]any
+	if err := json.Unmarshal(raw, &all); err != nil {
+		return nil, err
+	}
+	for _, c := range all {
+		for key, v := range c {
+			switch v := v.(type) {
+			case string:
+				if strings.Contains(v, "://") {
+					c[key] = connection.RedactURLs([]string{v})[0]
+				}
+			case []any:
+				for i, item := range v {
+					// A server is an address also without a scheme.
+					s, ok := item.(string)
+					if ok && (strings.EqualFold(key, "servers") || strings.Contains(s, "://")) {
+						v[i] = connection.RedactURLs([]string{s})[0]
+					}
+				}
+			}
+		}
+	}
+	return json.Marshal(all)
 }
 
 // splitConnections parts saved connections into those an account may use
@@ -104,7 +137,10 @@ func (h *SettingsHandler) narrowed(id auth.Identity, raw json.RawMessage) (json.
 		taken[connID] = true
 	}
 	for _, c := range mine {
-		if connID, _ := saved(c); connID != "" && taken[connID] {
+		if ambiguous(c) {
+			return nil, errors.New("a connection needs an id, and only one")
+		}
+		if connID, _ := saved(c); taken[connID] {
 			return nil, errors.New("this account may not replace that connection")
 		}
 	}
@@ -119,6 +155,23 @@ func saved(c json.RawMessage) (id, name string) {
 	json.Unmarshal(fields["id"], &id)
 	json.Unmarshal(fields["name"], &name)
 	return id, name
+}
+
+// ambiguous says whether a saved connection has no id, or spells one of the
+// fields the check goes by a second way: connecting at start reads it into a
+// struct, which takes "ID" for "id".
+func ambiguous(c json.RawMessage) bool {
+	var fields map[string]json.RawMessage
+	json.Unmarshal(c, &fields)
+	for key := range fields {
+		for _, name := range []string{"id", "name"} {
+			if key != name && strings.EqualFold(key, name) {
+				return true
+			}
+		}
+	}
+	id, _ := saved(c)
+	return id == ""
 }
 
 func (h *SettingsHandler) Put(w http.ResponseWriter, r *http.Request) {

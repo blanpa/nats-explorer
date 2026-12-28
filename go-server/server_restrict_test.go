@@ -215,8 +215,8 @@ func TestServerSavedConnectionsPerAccount(t *testing.T) {
 		return string(got.Entries["ne.connections.v2"])
 	}
 	const key = "/api/settings/ne.connections.v2"
-	type list []map[string]string
-	prod := map[string]string{"id": "p1", "name": "prod", "pass": "prod-pw"}
+	type list []map[string]any
+	prod := map[string]any{"id": "p1", "name": "prod", "pass": "prod-pw", "servers": []string{"nats://u:url-pw@prod:4222", "tok-pw@prod2"}}
 	if st := as("ops").do("PUT", key, list{prod, {"id": "l1", "name": "lab-1", "pass": "lab-pw"}}, nil); st != 200 {
 		t.Fatalf("save: %d", st)
 	}
@@ -230,6 +230,9 @@ func TestServerSavedConnectionsPerAccount(t *testing.T) {
 		{prod},
 		{{"id": "p1", "name": "lab-2"}},
 		{{"id": "p1", "ID": "l1", "name": "lab-2"}},
+		{{"ID": "p1", "name": "lab-2"}},
+		{{"id": "l2", "ID": "p1", "name": "lab-2"}},
+		{{"name": "lab-2"}},
 	} {
 		if st := as("lab").do("PUT", key, bad, nil); st != 403 {
 			t.Fatalf("lab saved %v: %d", bad, st)

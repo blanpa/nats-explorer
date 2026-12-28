@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use tokio::task::block_in_place;
 
 use crate::auth::{Identity, Role};
+use crate::connection::redact_url;
 use crate::http::{
     ApiError, ApiResult, Caller, bad_request, error, internal, json as answer, not_found, success,
 };
@@ -45,6 +46,40 @@ fn may_write(id: &Identity, key: &str) -> ApiResult<()> {
     Ok(())
 }
 
+/// Takes the passwords and tokens out of the URLs of saved connections
+/// (`nats://user:secret@host`), which the store keeps where they are: it only
+/// sets the credential fields apart.
+fn redact_urls(saved: &mut Value) {
+    let connections = saved.as_array_mut().into_iter().flatten();
+    for (key, value) in connections.filter_map(Value::as_object_mut).flatten() {
+        // A server is an address also without a scheme.
+        let server = key.eq_ignore_ascii_case("servers");
+        let redact = |v: &mut Value| {
+            if let Value::String(s) = v
+                && (server || s.contains("://"))
+            {
+                *s = redact_url(s);
+            }
+        };
+        match value {
+            Value::Array(items) => items.iter_mut().for_each(redact),
+            v => redact(v),
+        }
+    }
+}
+
+/// Whether a saved connection has no id, or spells one of the fields the
+/// check goes by a second way: the server in Go, which may read the same
+/// file, takes "ID" for "id".
+fn ambiguous(c: &Value) -> bool {
+    let twice = |key: &String| {
+        ["id", "name"]
+            .iter()
+            .any(|n| key != n && key.eq_ignore_ascii_case(n))
+    };
+    c["id"].as_str().unwrap_or("").is_empty() || c.as_object().is_some_and(|c| c.keys().any(twice))
+}
+
 /// Parts saved connections into those an account may use and the others.
 fn split(id: &Identity, saved: Value) -> (Vec<Value>, Vec<Value>) {
     let all = match saved {
@@ -64,7 +99,10 @@ fn narrowed(id: &Identity, wanted: Value, stored: Value) -> Result<Value, &'stat
         return Err("this account may not save a connection under that name");
     }
     let (_, hidden) = split(id, stored);
-    let taken = |c: &Value| c["id"].is_string() && hidden.iter().any(|h| h["id"] == c["id"]);
+    if mine.iter().any(ambiguous) {
+        return Err("a connection needs an id, and only one");
+    }
+    let taken = |c: &Value| hidden.iter().any(|h| h["id"] == c["id"]);
     if mine.iter().any(taken) {
         return Err("this account may not replace that connection");
     }
@@ -87,6 +125,7 @@ pub async fn all(State(app): State<Arc<App>>, Caller(id): Caller) -> ApiResult {
     if let Some(saved) = entries.get_mut(CONNECTIONS_KEY) {
         if id.role != Role::Admin {
             *saved = store.get(CONNECTIONS_KEY).unwrap_or_default();
+            redact_urls(saved);
         }
         if id.is_restricted() {
             *saved = Value::Array(split(&id, saved.take()).0);
