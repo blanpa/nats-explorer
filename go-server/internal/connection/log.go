@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -368,6 +370,14 @@ func redactURL(raw string) string {
 // may quote one, such as an error about a URL that does not parse or the name
 // of a connection that was called after its URL.
 func Scrub(text string, servers []string) string {
+	return Scrubber(servers).Replace(text)
+}
+
+// Scrubber is Scrub for several texts. It replaces in one pass, the longest
+// secret first: a secret that is part of another, or of what stands in for
+// one, changes nothing.
+func Scrubber(servers []string) *strings.Replacer {
+	found := map[string]bool{}
 	for _, raw := range servers {
 		// The client library takes several servers in one text, with commas.
 		for _, server := range append([]string{raw}, strings.Split(raw, ",")...) {
@@ -384,11 +394,16 @@ func Scrub(text string, servers []string) string {
 				secret = pass
 			}
 			if secret = strings.TrimSpace(secret); secret != "" {
-				text = strings.ReplaceAll(text, secret, "xxxxx")
+				found[secret] = true
 			}
 		}
 	}
-	return text
+	secrets := slices.SortedFunc(maps.Keys(found), func(a, b string) int { return len(b) - len(a) })
+	pairs := make([]string, 0, 2*len(secrets))
+	for _, secret := range secrets {
+		pairs = append(pairs, secret, "xxxxx")
+	}
+	return strings.NewReplacer(pairs...)
 }
 
 func fmtBytes(n int64) string {

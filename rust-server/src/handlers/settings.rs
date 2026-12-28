@@ -10,7 +10,7 @@ use serde_json::{Map, Value, json};
 use tokio::task::block_in_place;
 
 use crate::auth::{Identity, Role};
-use crate::connection::scrub;
+use crate::connection::{redact_url, scrubber};
 use crate::http::{
     ApiError, ApiResult, Caller, bad_request, error, internal, json as answer, not_found, success,
 };
@@ -55,13 +55,23 @@ fn redact_urls(saved: &mut Value) {
     for c in connections.filter_map(Value::as_object_mut) {
         let mut urls = Vec::new();
         each_text(c, |key, text| {
-            // A server is an address also without a scheme.
-            if key.eq_ignore_ascii_case("servers") || text.contains("://") {
+            if is_url(key, text) {
                 urls.push(text.clone());
             }
         });
-        each_text(c, |_, text| *text = scrub(text, &urls));
+        let scrub = scrubber(&urls);
+        each_text(c, |key, text| {
+            if is_url(key, text) {
+                *text = redact_url(text);
+            }
+            *text = scrub(text);
+        });
     }
+}
+
+/// A server is an address also without a scheme.
+fn is_url(key: &str, text: &str) -> bool {
+    key.eq_ignore_ascii_case("servers") || text.contains("://")
 }
 
 /// Visits every text of a saved connection, in lists too.

@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 ahash = "0.8.17"
+aho-corasick = "1"
 async-nats = "0.53"
 axum = { version = "0.8.9", features = ["ws", "macros", "multipart"] }
 base64 = "0.23.1"

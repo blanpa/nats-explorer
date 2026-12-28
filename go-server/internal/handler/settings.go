@@ -76,15 +76,25 @@ func withoutURLSecrets(raw json.RawMessage) (json.RawMessage, error) {
 	for _, c := range all {
 		var urls []string
 		eachText(c, func(key, text string) string {
-			// A server is an address also without a scheme.
-			if strings.EqualFold(key, "servers") || strings.Contains(text, "://") {
+			if isURL(key, text) {
 				urls = append(urls, text)
 			}
 			return text
 		})
-		eachText(c, func(_, text string) string { return connection.Scrub(text, urls) })
+		scrub := connection.Scrubber(urls)
+		eachText(c, func(key, text string) string {
+			if isURL(key, text) {
+				text = connection.RedactURLs([]string{text})[0]
+			}
+			return scrub.Replace(text)
+		})
 	}
 	return json.Marshal(all)
+}
+
+// isURL: a server is an address also without a scheme.
+func isURL(key, text string) bool {
+	return strings.EqualFold(key, "servers") || strings.Contains(text, "://")
 }
 
 // eachText replaces every text of a saved connection, in lists too.

@@ -2194,6 +2194,7 @@ name = "nats-explorer"
 version = "0.7.1"
 dependencies = [
  "ahash",
+ "aho-corasick",
  "async-nats",
  "axum",
  "base64 0.23.1",

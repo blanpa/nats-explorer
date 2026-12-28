@@ -166,6 +166,15 @@ func TestConnectionLogHidesURLPasswords(t *testing.T) {
 	if got := RedactURLs([]string{"nats://u:one@a:4222, bob:two@b,three@c"})[0]; strings.Contains(got, "one") || strings.Contains(got, "two") || strings.Contains(got, "three") {
 		t.Fatalf("several in one: %q", got)
 	}
+	// Neither the order nor a secret inside of another one or of its
+	// replacement changes the outcome.
+	many := []string{"u:x@a", "u:xy@b", "u:xyz@c"}
+	for range 30 {
+		many = append(many, "u:x@a")
+	}
+	if got := Scrub("x xy xyz", many); got != "xxxxx xxxxx xxxxx" {
+		t.Fatalf("overlapping secrets: %q", got)
+	}
 	if got := Scrub("dial t0ken@h", in); strings.Contains(got, "t0ken") {
 		t.Fatalf("Scrub = %q", got)
 	}

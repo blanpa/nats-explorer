@@ -1,8 +1,9 @@
 //! The connection log: what a user sends along with "it keeps disconnecting".
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::time::Duration;
 
+use aho_corasick::{AhoCorasick, MatchKind};
 use parking_lot::Mutex;
 use serde::Serialize;
 
@@ -96,22 +97,41 @@ pub fn redact_url(raw: &str) -> String {
 /// Removes the passwords and tokens of the server URLs from a text that may
 /// quote one, such as the name of a connection that was called after its URL.
 pub fn scrub(text: &str, servers: &[String]) -> String {
-    let mut out = text.to_string();
+    scrubber(servers)(text)
+}
+
+/// `scrub` for several texts. It replaces in one pass, the longest secret
+/// first: a secret that is part of another, or of what stands in for one,
+/// changes nothing.
+pub fn scrubber(servers: &[String]) -> impl Fn(&str) -> String {
+    let secret = |server| {
+        let rest = str::split_once(server, "://").map_or(server, |(_, rest)| rest);
+        let (user, _) = rest.rsplit_once('@')?;
+        // Without a colon it is a token.
+        let secret = user.split_once(':').map_or(user, |(_, pass)| pass).trim();
+        (!secret.is_empty()).then_some(secret)
+    };
     // The server in Go takes several servers in one text, with commas, and may
     // read the same settings.
     let each = |raw| std::iter::once(raw).chain(str::split(raw, ','));
-    for server in servers.iter().flat_map(|raw| each(raw.as_str())) {
-        let rest = server.split_once("://").map_or(server, |(_, rest)| rest);
-        let Some((user, _)) = rest.rsplit_once('@') else {
-            continue;
+    let servers = servers.iter().flat_map(|raw| each(raw.as_str()));
+    let secrets: HashSet<&str> = servers.filter_map(secret).collect();
+    let find = AhoCorasick::builder()
+        .match_kind(MatchKind::LeftmostLongest)
+        .build(secrets)
+        .ok();
+    move |text| {
+        // Nothing rather than a text with its secrets.
+        let Some(find) = &find else {
+            return String::new();
         };
-        // Without a colon it is a token.
-        let secret = user.split_once(':').map_or(user, |(_, pass)| pass).trim();
-        if !secret.is_empty() {
-            out = out.replace(secret, "xxxxx");
-        }
+        let mut out = String::new();
+        find.replace_all_with(text, &mut out, |_, _, out| {
+            out.push_str("xxxxx");
+            true
+        });
+        out
     }
-    out
 }
 
 pub fn fmt_bytes(n: u64) -> String {
@@ -165,6 +185,11 @@ mod tests {
             scrub("cannot dial u:geheim@h", &servers),
             "cannot dial u:xxxxx@h"
         );
+        // Neither the order nor a secret inside of another one or of its
+        // replacement changes the outcome.
+        let mut many: Vec<_> = ["u:x@a", "u:xy@b", "u:xyz@c"].map(String::from).into();
+        many.extend(std::iter::repeat_n("u:x@a".to_string(), 30));
+        assert_eq!(scrub("x xy xyz", &many), "xxxxx xxxxx xxxxx");
         let several = redact_url("nats://u:one@a:4222, bob:two@b,three@c");
         assert!(["one", "two", "three"].iter().all(|s| !several.contains(s)));
     }
