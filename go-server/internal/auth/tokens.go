@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -145,6 +146,26 @@ func (s *Service) CreateToken(name string, role Role, connections ...string) (st
 	return plain, t, nil
 }
 
+// narrowed is the connections of a new token: no more than whoever makes it
+// may use. A pattern of its own could match more than theirs, so it has to
+// be one of theirs or a plain name they cover.
+func (id Identity) narrowed(wanted []string) ([]string, error) {
+	// Split first: what is checked is what is kept.
+	list := splitPatterns(strings.Join(wanted, ","))
+	if !id.Restricted() {
+		return list, nil
+	}
+	if len(list) == 0 {
+		return id.Connections, nil
+	}
+	for _, c := range list {
+		if !slices.Contains(id.Connections, c) && (strings.ContainsAny(c, `*?[\`) || !id.AllowsConn(c, "")) {
+			return nil, fmt.Errorf("this account may not use the connection %s", c)
+		}
+	}
+	return list, nil
+}
+
 // Tokens lists the tokens without their hashes.
 func (s *Service) Tokens() []Token {
 	s.mu.Lock()
@@ -227,11 +248,10 @@ func (s *Service) TokenRoutes(r chi.Router) {
 		if body.Role == "" {
 			body.Role = RoleViewer
 		}
-		// A token can see no more than whoever makes it.
-		maker := FromContext(r.Context())
-		conns := body.Connections
-		if maker.Restricted() && len(conns) == 0 {
-			conns = maker.Connections
+		conns, err := FromContext(r.Context()).narrowed(body.Connections)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
 		}
 		plain, t, err := s.CreateToken(body.Name, body.Role, conns...)
 		if err != nil {

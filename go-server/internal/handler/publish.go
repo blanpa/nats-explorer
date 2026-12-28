@@ -48,6 +48,10 @@ func (h *PublishHandler) parse(w http.ResponseWriter, r *http.Request) (*nats.Co
 		return nil, nil, body, false
 	}
 
+	if !MayUse(h.Store, r, body.ConnID) {
+		writeError(w, http.StatusForbidden, "this account may not use the connection "+body.ConnID)
+		return nil, nil, body, false
+	}
 	nc, err := h.Store.GetNC(body.ConnID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

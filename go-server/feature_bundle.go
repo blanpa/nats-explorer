@@ -79,9 +79,10 @@ func init() {
 			r.Post("/bundle/import", func(w http.ResponseWriter, req *http.Request) { importBundle(w, req, d) })
 			r.Get("/bundle/{id}", func(w http.ResponseWriter, req *http.Request) {
 				bundlesMu.RLock()
-				b := bundles[chi.URLParam(req, "id")]
+				id := chi.URLParam(req, "id")
+				b := bundles[id]
 				bundlesMu.RUnlock()
-				if b == nil {
+				if b == nil || !handler.MayUse(d.store, req, id) {
 					bundleError(w, http.StatusNotFound, "no such bundle")
 					return
 				}
@@ -89,6 +90,10 @@ func init() {
 			})
 			r.Delete("/bundle/{id}", func(w http.ResponseWriter, req *http.Request) {
 				id := chi.URLParam(req, "id")
+				if !handler.MayUse(d.store, req, id) {
+					bundleError(w, http.StatusNotFound, "no such bundle")
+					return
+				}
 				bundlesMu.Lock()
 				_, ok := bundles[id]
 				delete(bundles, id)
@@ -299,6 +304,9 @@ func importBundle(w http.ResponseWriter, r *http.Request, d *deps) {
 		bundleError(w, http.StatusBadRequest, "this zip carries no manifest and no messages")
 		return
 	}
+
+	// Bundles of older versions carry the URLs as they were typed.
+	b.Manifest.Connection.Servers = connection.RedactURLs(b.Manifest.Connection.Servers)
 
 	sum := sha256.Sum256(buf)
 	id := bundleIDPrefix + hex.EncodeToString(sum[:4])

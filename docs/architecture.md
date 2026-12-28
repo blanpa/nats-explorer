@@ -126,7 +126,7 @@ Two of the variables are not properties of the message: `valid` and `violations`
 
 ### Auth (`internal/auth/`)
 
-`auth.Service` identifies a request from the session cookie, a bearer token (`AUTH_TOKEN`) or HTTP basic auth against the users file (`AUTH_USERS`, `name:role:bcrypt`). `Require` answers 401 without an identity, `AdminForWrites` answers 403 for every method but GET and HEAD unless the role is `admin`. `POST /api/login` sets the HttpOnly cookie, `POST /api/logout` revokes the session, `GET /api/auth` tells the UI the mode and who it is. Without either variable every request is an admin. Sessions are in memory.
+`auth.Service` identifies a request from the session cookie, a bearer token (`AUTH_TOKEN`) or HTTP basic auth against the users file (`AUTH_USERS`, `name:role:bcrypt`). `Require` answers 401 without an identity, `AdminForWrites` answers 403 for every method but GET and HEAD unless the role is `admin`. An account narrowed to some connections is checked twice over: `restrictConnections` (`restrict.go`) refuses a foreign connection named in the query or the path, and a handler that takes the connection from its body (`/connect`, `/disconnect`, `/publish`, `/request`, `/run`) or from a bundle id asks `handler.MayUse` for the value it goes on to use. A new route that reads `connId` from a body has to do the same. `POST /api/login` sets the HttpOnly cookie, `POST /api/logout` revokes the session, `GET /api/auth` tells the UI the mode and who it is. Without either variable every request is an admin. Sessions are in memory.
 
 ### Subscription Manager (`internal/subscription/`)
 

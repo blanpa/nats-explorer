@@ -158,6 +158,14 @@ func TestConnectionLogHidesURLPasswords(t *testing.T) {
 	if got := scrubSecrets(`parse "nats://bob:hunter2@h:x": invalid port`, []string{"nats://bob:hunter2@h:x"}); strings.Contains(got, "hunter2") {
 		t.Fatalf("scrubSecrets = %q", got)
 	}
+	in := []string{"nats://h:4222", "nats://bob:hunter2@h:4222", "nats://t0ken@h:4222", "bob:hunter2@h", "nats://bob:hunt%er@h", "h:4222"}
+	want := "nats://h:4222 nats://bob:xxxxx@h:4222 nats://xxxxx@h:4222 bob:xxxxx@h nats://bob:xxxxx@h h:4222"
+	if got := strings.Join(RedactURLs(in), " "); got != want {
+		t.Fatalf("RedactURLs = %q", got)
+	}
+	if got := scrubSecrets("dial t0ken@h", in); strings.Contains(got, "t0ken") {
+		t.Fatalf("scrubSecrets = %q", got)
+	}
 }
 
 // The logs of closed connections are bounded; the quietest goes first.

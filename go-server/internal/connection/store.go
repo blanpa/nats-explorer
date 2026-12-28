@@ -224,7 +224,7 @@ func (m *Managed) status() Status {
 		ID:                m.ID,
 		Name:              m.Config.Name,
 		Color:             m.Color,
-		Servers:           m.Config.Servers,
+		Servers:           RedactURLs(m.Config.Servers),
 		Subscriptions:     m.Config.Subscriptions,
 		JSDomain:          m.Config.JSDomain,
 		JSAPIPrefix:       m.Config.JSAPIPrefix,
@@ -254,7 +254,7 @@ func (m *Managed) status() Status {
 	st.Reconnecting = nc.IsReconnecting()
 	st.Reconnects = nc.Stats().Reconnects
 	if st.Connected {
-		st.Server = nc.ConnectedUrl()
+		st.Server = redactURL(nc.ConnectedUrl())
 		// Connected a moment before the connect is announced, with Retry:
 		// no time rather than the year one.
 		if !connectedAt.IsZero() {
@@ -455,7 +455,7 @@ func (s *Store) Connect(cfg Config) (*Managed, error) {
 	// A connect that fails is logged too: it is the first line of most
 	// "it does not connect" reports.
 	failed := func(err error) error {
-		managed.event(&managed.api, "failed", strings.Join(redactURLs(cfg.Servers), ", ")+": "+err.Error())
+		managed.event(&managed.api, "failed", strings.Join(RedactURLs(cfg.Servers), ", ")+": "+err.Error())
 		return err
 	}
 	opts, err := buildOptions(cfg, managed, &managed.api, s.notify)

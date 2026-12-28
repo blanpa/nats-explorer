@@ -4,6 +4,11 @@ All notable changes to NATS Explorer. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+### Security
+- **Accounts narrowed to some connections are held to them everywhere.** An admin account limited to some connections could name another one in the body of a request, and so publish, send requests and run load on it, disconnect it, or replace it by connecting under its id. It could also make a personal token for any connection, and read or delete an imported support bundle it cannot see. All of that is refused now.
+- **Single sign-on without a connections claim.** With `OIDC_CONNECTIONS_CLAIM` set, a user whose login carried no value for it saw every connection. Such a login is refused now, except for admins: give the others a value for the claim.
+- **Logins in server URLs stay on the server.** A password or token written into a server URL (`nats://user:pass@host`) was part of the connection list, the server info and exported support bundles; it is replaced by `xxxxx`. Bundles exported earlier may still contain one.
+
 ## [0.7.1] - 2026-11-15
 
 A release for the stores. The desktop app is now packaged for Flathub and

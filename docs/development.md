@@ -79,7 +79,7 @@ nats-explorer/
 ## Adding a feature
 
 1. **Handler** in `go-server/internal/handler/`: a struct with `Store *connection.Store`, `writeJSON` / `writeError` helpers, `connIDFromRequest(r)` for the connection id, `jetStreamFor(store, r)` for a JetStream context that honours the connection's domain.
-2. **Route** in `go-server/server.go` inside the `/api` group (token middleware applies).
+2. **Route** in `go-server/server.go` inside the `/api` group (token middleware applies). A handler that reads the connection from its body calls `MayUse` before using it.
 3. **Types** in `shared/src/` and a call in `client/src/lib/api.ts`.
 4. **Component** under `client/src/components/<feature>/`; lists in the explorer pane use `useAsync` with a cache `key`, detail views the same.
 5. **Module** (if it needs its own rail entry): add it to `MODULES` in `client/src/store/index.ts`, an icon in `layout/Rail.tsx`, and the panes in `layout/Explorer.tsx` / `layout/Detail.tsx`.

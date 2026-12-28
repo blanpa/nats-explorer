@@ -1,11 +1,17 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
+	natsserver "github.com/nats-io/nats-server/v2/server"
 	"golang.org/x/crypto/bcrypt"
 
 	"nats-explorer/internal/auth"
@@ -59,8 +65,24 @@ func TestServerRestrictedAccount(t *testing.T) {
 	if st := lab.do("POST", "/api/connect", map[string]interface{}{"id": "x", "name": "prod-2", "servers": []string{ns.ClientURL()}, "authMethod": "none"}, nil); st != 403 {
 		t.Fatalf("lab opened a connection by another name: %d", st)
 	}
-	if st := lab.do("POST", "/api/disconnect", map[string]string{"id": "p1"}, nil); st != 403 {
+	if st := lab.do("POST", "/api/connect", map[string]interface{}{"id": "p1", "name": "lab-2", "servers": []string{ns.ClientURL()}, "authMethod": "none"}, nil); st != 403 {
+		t.Fatalf("lab took the place of prod: %d", st)
+	}
+	if st := lab.do("POST", "/api/disconnect", map[string]string{"connId": "p1"}, nil); st != 403 {
 		t.Fatalf("lab disconnected prod: %d", st)
+	}
+	for _, path := range []string{"/api/publish", "/api/request", "/api/run"} {
+		body := map[string]interface{}{"connId": "p1", "subject": "a", "payload": "x", "mode": "publish", "count": 1, "timeout": 100}
+		if st := lab.do("POST", path, body, nil); st != 403 {
+			t.Fatalf("lab sent on prod with %s: %d", path, st)
+		}
+		// Naming its own connection in the query does not help.
+		if st := lab.do("POST", path+"?connId=l1", body, nil); st != 403 {
+			t.Fatalf("lab sent on prod with %s and its own connection in the query: %d", path, st)
+		}
+	}
+	if st := lab.do("POST", "/api/publish", map[string]string{"connId": "l1", "subject": "a", "payload": "x"}, nil); st != 200 {
+		t.Fatalf("lab could not publish on its own connection: %d", st)
 	}
 	if st := lab.do("POST", "/api/disconnect-all", nil, nil); st != 403 {
 		t.Fatalf("lab disconnected everything: %d", st)
@@ -88,6 +110,77 @@ func TestServerRestrictedAccount(t *testing.T) {
 		ev := readEvent(t, ws, "stats")
 		if ev["connId"] != "l1" {
 			t.Fatalf("lab's socket got stats of %v", ev["connId"])
+		}
+	}
+}
+
+// A bundle is a connection too: an account that may not use it finds none.
+// And no answer carries the password of a server URL.
+func TestServerRestrictedBundleAndURLPasswords(t *testing.T) {
+	ns, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1, NoLog: true, NoSigs: true, Username: "u", Password: "s3cr3t-pw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go ns.Start()
+	t.Cleanup(ns.Shutdown)
+	if !ns.ReadyForConnections(5 * time.Second) {
+		t.Fatal("nats-server did not start")
+	}
+	users, err := auth.ParseUsers(strings.NewReader(
+		"ops:admin:" + mustBcrypt(t, "pw") + "\nlab:admin:" + mustBcrypt(t, "pw") + ":lab*\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestServer(t, serverConfig{users: users})
+	call := func(who, method, path, contentType, body string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		req.SetBasicAuth(who, "pw")
+		req.Header.Set("Content-Type", contentType)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		if strings.Contains(string(b), "s3cr3t-pw") {
+			t.Errorf("%s %s shows the password: %s", method, path, b)
+		}
+		return res.StatusCode, string(b)
+	}
+	const js = "application/json"
+	url := "nats://u:s3cr3t-pw@" + ns.Addr().String()
+	if st, b := call("ops", "POST", "/api/connect", js, `{"id":"p1","servers":["`+url+`"]}`); st != 200 {
+		t.Fatalf("connect: %d %s", st, b)
+	}
+	defer call("ops", "POST", "/api/disconnect-all", js, "")
+	for _, path := range []string{"/api/connections", "/api/server/p1", "/api/connections/p1/log"} {
+		if st, b := call("ops", "GET", path, js, ""); st != 200 {
+			t.Fatalf("%s: %d %s", path, st, b)
+		}
+	}
+
+	st, zipped := call("ops", "GET", "/api/bundle?connId=p1", js, "")
+	if st != 200 {
+		t.Fatalf("export: %d %s", st, zipped)
+	}
+	var form bytes.Buffer
+	mw := multipart.NewWriter(&form)
+	part, _ := mw.CreateFormFile("file", "b.zip")
+	io.WriteString(part, zipped)
+	mw.Close()
+	st, b := call("ops", "POST", "/api/bundle/import", mw.FormDataContentType(), form.String())
+	var made struct{ ID string }
+	json.Unmarshal([]byte(b), &made)
+	if st != 200 || made.ID == "" {
+		t.Fatalf("import: %d %s", st, b)
+	}
+	for _, step := range []struct {
+		who, method string
+		want        int
+	}{{"lab", "GET", 404}, {"lab", "DELETE", 404}, {"ops", "GET", 200}, {"ops", "DELETE", 204}} {
+		if st, _ := call(step.who, step.method, "/api/bundle/"+made.ID, js, ""); st != step.want {
+			t.Fatalf("%s %s: %d, want %d", step.who, step.method, st, step.want)
 		}
 	}
 }

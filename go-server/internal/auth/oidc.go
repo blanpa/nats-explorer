@@ -181,6 +181,11 @@ func (p *oidcProvider) identityOf(claims map[string]interface{}) (Identity, erro
 	id := Identity{Name: name, Role: role}
 	if p.cfg.ConnectionsClaim != "" {
 		id.Connections = claimValues(claims, p.cfg.ConnectionsClaim)
+		// Without a value the account sees every connection, which only an
+		// admin may.
+		if len(id.Connections) == 0 && role != RoleAdmin {
+			return Identity{}, fmt.Errorf("%s has no connections (claim %q)", name, p.cfg.ConnectionsClaim)
+		}
 	}
 	return id, nil
 }

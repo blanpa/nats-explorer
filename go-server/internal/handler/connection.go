@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"nats-explorer/internal/auth"
 	"nats-explorer/internal/connection"
 )
 
@@ -87,7 +88,14 @@ func (h *ConnectionHandler) Connect(w http.ResponseWriter, r *http.Request) {
 		cfg.ID = generateID()
 	}
 	if cfg.Name == "" && len(cfg.Servers) > 0 {
-		cfg.Name = cfg.Servers[0]
+		cfg.Name = connection.RedactURLs(cfg.Servers[:1])[0]
+	}
+	// A new connection is judged by the name it will have, and must not
+	// take the place of one the account may not see.
+	taken := h.Store.GetStatus(cfg.ID).Name != ""
+	if !auth.FromContext(r.Context()).AllowsConn(cfg.ID, cfg.Name) || taken && !MayUse(h.Store, r, cfg.ID) {
+		writeError(w, http.StatusForbidden, "this account may not open a connection named "+cfg.Name)
+		return
 	}
 
 	// Stop the old subscription manager first if this id is being replaced.
@@ -119,6 +127,10 @@ func (h *ConnectionHandler) Disconnect(w http.ResponseWriter, r *http.Request) {
 	decodeBody(r, &body)
 	if body.ConnID == "" {
 		writeError(w, http.StatusBadRequest, "connId required")
+		return
+	}
+	if !MayUse(h.Store, r, body.ConnID) {
+		writeError(w, http.StatusForbidden, "this account may not use the connection "+body.ConnID)
 		return
 	}
 
@@ -205,7 +217,7 @@ func (h *ConnectionHandler) ServerInfo(w http.ResponseWriter, r *http.Request) {
 		"serverId":     nc.ConnectedServerId(),
 		"version":      nc.ConnectedServerVersion(),
 		"cluster":      nc.ConnectedClusterName(),
-		"url":          nc.ConnectedUrl(),
+		"url":          connection.RedactURLs([]string{nc.ConnectedUrl()})[0],
 		"addr":         nc.ConnectedAddr(),
 		"maxPayload":   nc.MaxPayload(),
 		"clientId":     clientID,
@@ -218,7 +230,7 @@ func (h *ConnectionHandler) ServerInfo(w http.ResponseWriter, r *http.Request) {
 		"jetstreamErr": jsError,
 		"jsAccount":    jsAccount,
 		"connectUrls":  nc.DiscoveredServers(),
-		"servers":      nc.Servers(),
+		"servers":      connection.RedactURLs(nc.Servers()),
 		"stats": map[string]interface{}{
 			"inMsgs":     stats.InMsgs,
 			"outMsgs":    stats.OutMsgs,

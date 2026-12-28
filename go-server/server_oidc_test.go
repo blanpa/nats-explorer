@@ -141,6 +141,12 @@ func TestServerOIDC(t *testing.T) {
 		t.Fatalf("a login outside the allowed groups: %d", st)
 	}
 
+	// No connections named is none, not all of them.
+	f.claims = map[string]interface{}{"sub": "4", "preferred_username": "bert", "groups": []string{"nats-users"}}
+	if st, _ := oidcLogin(t, srv.URL); st != http.StatusForbidden {
+		t.Fatalf("a login without the connections claim: %d", st)
+	}
+
 	// A callback that was not started here is refused.
 	res, _ := http.Get(srv.URL + "/api/oidc/callback?code=x&state=y")
 	res.Body.Close()

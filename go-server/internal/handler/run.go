@@ -469,6 +469,10 @@ func (h *PublishHandler) Run(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "connId and subject required")
 		return
 	}
+	if !MayUse(h.Store, r, body.ConnID) {
+		writeError(w, http.StatusForbidden, "this account may not use the connection "+body.ConnID)
+		return
+	}
 	spec := RunSpec{
 		Mode: body.Mode, Subject: body.Subject, Payload: body.Payload, PayloadType: body.PayloadType, Headers: body.Headers,
 		Timeout: time.Duration(body.Timeout) * time.Millisecond, Count: body.Count, Concurrency: body.Concurrency,

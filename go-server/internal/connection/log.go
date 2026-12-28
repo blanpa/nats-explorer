@@ -331,32 +331,49 @@ func (m *Managed) connectedDetail(l *link, nc *nats.Conn) string {
 	return strings.Join(parts, " · ")
 }
 
-// redactURLs turns server URLs into what may be shown and logged: a
-// password in one (nats://user:secret@host) is replaced, as nats.go does
-// for the connected URL.
-func redactURLs(servers []string) []string {
+// RedactURLs turns server URLs into what may be shown and logged: a
+// password (nats://user:secret@host) or a token (nats://token@host) in one
+// is replaced.
+func RedactURLs(servers []string) []string {
 	out := make([]string, len(servers))
 	for i, raw := range servers {
-		out[i] = raw
-		if u, err := url.Parse(raw); err == nil && u.User != nil {
-			if _, has := u.User.Password(); has {
-				out[i] = u.Redacted()
-			}
-		}
+		out[i] = redactURL(raw)
 	}
 	return out
 }
 
-// scrubSecrets removes the passwords of the server URLs from a text that
+func redactURL(raw string) string {
+	// The scheme may be left out, see normalizeServers.
+	if !strings.Contains(raw, "://") {
+		return strings.TrimPrefix(redactURL("nats://"+raw), "nats://")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return scrubSecrets(raw, []string{raw})
+	}
+	if _, has := u.User.Password(); has {
+		return u.Redacted()
+	}
+	if u.User.Username() != "" {
+		u.User = url.User("xxxxx")
+		return u.String()
+	}
+	return raw
+}
+
+// scrubSecrets removes the passwords and tokens of the server URLs from a text that
 // may quote one, such as an error about a URL that does not parse.
 func scrubSecrets(text string, servers []string) string {
 	for _, raw := range servers {
 		if i := strings.Index(raw, "://"); i >= 0 {
 			if at := strings.LastIndex(raw, "@"); at > i {
-				if c := strings.Index(raw[i+3:at], ":"); c >= 0 {
-					if pass := raw[i+3+c+1 : at]; pass != "" {
-						text = strings.ReplaceAll(text, pass, "xxxxx")
-					}
+				secret := raw[i+3 : at]
+				// Without a colon it is a token.
+				if _, pass, has := strings.Cut(secret, ":"); has {
+					secret = pass
+				}
+				if secret != "" {
+					text = strings.ReplaceAll(text, secret, "xxxxx")
 				}
 			}
 		}
