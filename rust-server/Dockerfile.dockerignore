@@ -1,0 +1,10 @@
+node_modules
+dist
+.git
+.env
+*.log
+.vite
+go-server
+**/node_modules
+client/dist
+rust-server/target

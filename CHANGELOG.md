@@ -4,6 +4,9 @@ All notable changes to NATS Explorer. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+### Added
+- **The server in Rust.** `rust-server/` is a second implementation of the server on async-nats, the official Rust client. It serves the same UI over the same API and reads the same settings, environment variables and history database, so either server can take over from the other. The desktop app and the release builds stay with the Go server; `rust-server/PORTING.md` lists the differences.
+
 ### Security
 - **Accounts narrowed to some connections are held to them everywhere.** An admin account limited to some connections could name another one in the body of a request, and so publish, send requests and run load on it, disconnect it, or replace it by connecting under its id. It could also make a personal token for any connection, and read or delete an imported support bundle it cannot see. All of that is refused now.
 - **Single sign-on without a connections claim.** With `OIDC_CONNECTIONS_CLAIM` set, a user whose login carried no value for it saw every connection. Such a login is refused now, except for admins: give the others a value for the claim.

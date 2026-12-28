@@ -12,6 +12,7 @@ nav_order: 6
 
 - **Go** 1.26+
 - **Bun** 1.2+ (package manager and script runner; the tools run on Bun, Node.js is not required)
+- **Rust** 1.91+ and a C compiler, only for `rust-server/`
 - **Docker** (dev NATS server, Linux desktop builder image)
 - For desktop builds: the Wails CLI (`go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0`) and, on Linux, `libgtk-3-dev libwebkit2gtk-4.1-dev`
 
@@ -37,6 +38,8 @@ Connect to `nats://localhost:4230` in the connection dialog.
 | `bun run nats:start` / `nats:stop` / `nats:seed` / `nats:simulate` | Dev NATS server pieces (`NATS_URL` picks the server) |
 | `bun run --filter client test` | Vitest: pure unit tests in Node, component tests (`*.test.tsx`, `@vitest-environment jsdom`) with Testing Library |
 | `cd go-server && go test -race ./...` | Go unit and end-to-end tests (embedded nats-server) |
+| `cd rust-server && cargo test` | Unit tests of the Rust server |
+| `cd rust-server && cargo run` | The Rust server on :3002 with the UI from `client/dist` (build the client first), in place of the Go backend |
 | `bun run test:e2e` | Playwright suite, one file per module in `e2e/` with shared helpers in `support.ts` against `http://localhost:3002` (`NE_URL`, `NATS_URL`, `PW_CHROME`) |
 | `scripts/build-desktop.sh` with `linux`, `windows` or `macos` | Desktop packages for one platform (`--docker` runs Linux and Windows in the builder image) |
 | `scripts/smoke-desktop.sh <binary>` | Launches a desktop build headless and checks API, UI, websocket and settings persistence |
@@ -62,6 +65,13 @@ nats-explorer/
       settings/               # File-backed UI settings, keyring secrets
       subscription/           # Subscriptions, forwarding budgets, subject tree feed
       ws/                     # WebSocket hub
+  rust-server/                # The same server in Rust on async-nats, same UI and API; PORTING.md maps the Go packages
+    src/server.rs             # Router wiring; config.rs: environment
+    src/auth/                 # Accounts, sessions, tokens, single sign-on, rights per connection
+    src/connection/           # NATS connections, reconnect policy, SSH tunnel
+    src/handlers/             # HTTP handlers per feature
+    src/history/              # Memory and SQLite history
+    src/subscription/         # Subscriptions, budgets, subject tree
   client/src/
     components/               # subjects, jetstream, kv, objectstore, services, requests, monitoring, cluster, connection, layout, ui
     lib/                      # API client, websocket, storage sync, saved connections/requests, utilities
@@ -84,18 +94,20 @@ nats-explorer/
 4. **Component** under `client/src/components/<feature>/`; lists in the explorer pane use `useAsync` with a cache `key`, detail views the same.
 5. **Module** (if it needs its own rail entry): add it to `MODULES` in `client/src/store/index.ts`, an icon in `layout/Rail.tsx`, and the panes in `layout/Explorer.tsx` / `layout/Detail.tsx`.
 6. **Tests**: a Go test next to the handler or in `server_test.go` (embedded nats-server), Vitest for pure client logic and for components whose behaviour depends on state or role, and a Playwright step if the flow is user-visible.
+7. **Rust server**: the same route in `rust-server/src/server.rs` with its handler in `src/handlers/`, answering the same JSON. CI runs the Playwright suite against both servers. What stays different on purpose goes into `rust-server/PORTING.md`.
 
 ---
 
 ## Code style
 
 - Go: `gofmt`, `go vet`, one handler struct per feature, mutex-guarded shared state.
+- Rust: `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, unit tests next to the code.
 - TypeScript/React: function components and hooks, Zustand for shared state, Tailwind classes plus the component classes in `index.css`, Radix UI primitives.
 - UI language: figures in strips rather than tiles, plain empty states, destructive actions quiet until hovered, no success toasts.
 
 ## Releasing
 
-A tag `vX.Y.Z` on `main` starts `.github/workflows/release.yml`: it builds the desktop packages, the server binaries and the image, then waits in the `release` environment for a maintainer to approve the run. Only the approved job gets the signing key, signs `SHA256SUMS.txt` (`SHA256SUMS.txt.sig`) and publishes the release; the desktop app's update button installs nothing that is not signed with it, so the approval is the point where a human says "this is ours".
+A tag `vX.Y.Z` on `main` starts `.github/workflows/release.yml`: it builds the desktop packages, the server binaries and the image, then waits in the `release` environment for a maintainer to approve the run. Only the approved job gets the signing key, signs `SHA256SUMS.txt` (`SHA256SUMS.txt.sig`) and publishes the release; the desktop app's update button installs nothing that is not signed with it, so the approval is the point where a human says "this is ours". The release holds the Go server only; `version` in `rust-server/Cargo.toml` moves with the other manifests.
 
 Once per repository:
 

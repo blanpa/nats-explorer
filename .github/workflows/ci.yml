@@ -48,6 +48,26 @@ jobs:
           name: server-binary
           path: dist/nats-explorer
 
+  rust:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            rust-server/target
+          key: rust-${{ runner.os }}-${{ hashFiles('rust-server/Cargo.lock') }}
+      - run: cd rust-server && cargo fmt --check
+      - run: cd rust-server && cargo clippy --locked --all-targets -- -D warnings
+      - run: cd rust-server && cargo test --locked
+      - run: cd rust-server && cargo build --locked && mkdir -p ../dist && cp target/debug/nats-explorer ../dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-binary-rust
+          path: dist/nats-explorer
+
   helm:
     runs-on: ubuntu-latest
     steps:
@@ -59,8 +79,13 @@ jobs:
       - run: helm template t deploy/helm/nats-explorer --set nats.enabled=false --set auth.mode=none --set ingress.enabled=true --set ingress.path=/nats > /dev/null
 
   e2e:
-    needs: [client, go]
+    needs: [client, go, rust]
     runs-on: ubuntu-latest
+    # The same suite against both servers: they share the UI and its API.
+    strategy:
+      fail-fast: false
+      matrix:
+        artifact: [server-binary, server-binary-rust]
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -73,7 +98,7 @@ jobs:
           path: client/dist
       - uses: actions/download-artifact@v4
         with:
-          name: server-binary
+          name: ${{ matrix.artifact }}
           path: dist
       - name: Start NATS with JetStream
         run: docker run -d --name nats -p 4230:4222 -p 8230:8222 nats:latest --jetstream --http_port=8222
@@ -93,7 +118,7 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.artifact }}
           path: e2e/playwright-report
 
   docs:

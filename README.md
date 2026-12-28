@@ -142,8 +142,20 @@ Needs Go 1.26+, Bun 1.2+ and Docker for the dev NATS server. Tests:
 ```bash
 bun run --filter client test          # vitest
 cd go-server && go test -race ./...   # Go unit and end-to-end tests (embedded nats-server)
+cd rust-server && cargo test          # Rust unit tests, for changes to the Rust server
 bun run test:e2e                      # Playwright, against a running explorer
 ```
+
+### The server in Rust
+
+`rust-server/` is a second implementation of the server on `async-nats`, the official Rust client. It serves the same UI and API and reads the same settings and history database. The releases, the container image and the desktop app are built from the Go server.
+
+```bash
+bun install && bun run --filter shared build && bun run --filter client build
+cd rust-server && cargo run --release    # http://localhost:3002, needs Rust 1.91+
+```
+
+[Building, configuration and differences](https://blanpa.github.io/nats-explorer/rust-server.html)
 
 [Project layout, the build scripts and how a feature is added](https://blanpa.github.io/nats-explorer/development.html) ·
 [architecture and the full HTTP API](https://blanpa.github.io/nats-explorer/architecture.html)

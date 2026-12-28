@@ -1,7 +1,7 @@
 ---
 layout: default
 title: License
-nav_order: 7
+nav_order: 8
 ---
 
 # License
@@ -85,9 +85,11 @@ NATS Explorer builds on other people's work, all of it under permissive licenses
 | [gorilla/websocket](https://github.com/gorilla/websocket) | BSD-2-Clause |
 | [modernc.org/sqlite](https://gitlab.com/cznic/sqlite) | BSD-3-Clause |
 | [Wails](https://wails.io/) | MIT |
+| Rust server: [async-nats](https://github.com/nats-io/nats.rs) | Apache-2.0 |
+| Rust server: [axum](https://github.com/tokio-rs/axum), [Tokio](https://tokio.rs/), [rusqlite](https://github.com/rusqlite/rusqlite), [cel](https://github.com/cel-rust/cel-rust) | MIT |
 | [React](https://react.dev/), [Zustand](https://zustand.docs.pmnd.rs/), [Radix UI](https://www.radix-ui.com/), [Tailwind CSS](https://tailwindcss.com/), [Lucide](https://lucide.dev/) | MIT |
 
-The full set with versions is in `go-server/go.mod` and the `package.json` files.
+The full set with versions is in `go-server/go.mod`, `rust-server/Cargo.toml` and the `package.json` files.
 Building on Apache and MIT dependencies is what makes the AGPL choice possible;
 the reverse -- an Apache project on AGPL dependencies -- would not work.
 
