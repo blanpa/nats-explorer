@@ -154,7 +154,7 @@ func (m *Managed) event(l *link, kind, detail string) {
 // down later: a reconnect is logged once its round trip is measured.
 func (m *Managed) eventAt(l *link, kind, detail string, at time.Time) {
 	m.mu.Lock()
-	e := Event{Link: l.name, Kind: kind, Server: l.url, CID: l.cid, Detail: scrubSecrets(detail, m.Config.Servers)}
+	e := Event{Link: l.name, Kind: kind, Server: l.url, CID: l.cid, Detail: Scrub(detail, m.Config.Servers)}
 	m.mu.Unlock()
 	if !at.IsZero() {
 		e.At = at.UnixMilli()
@@ -343,13 +343,16 @@ func RedactURLs(servers []string) []string {
 }
 
 func redactURL(raw string) string {
+	if strings.Contains(raw, ",") {
+		return Scrub(raw, []string{raw})
+	}
 	// The scheme may be left out, see normalizeServers.
 	if !strings.Contains(raw, "://") {
 		return strings.TrimPrefix(redactURL("nats://"+raw), "nats://")
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return scrubSecrets(raw, []string{raw})
+		return Scrub(raw, []string{raw})
 	}
 	if _, has := u.User.Password(); has {
 		return u.Redacted()
@@ -361,20 +364,27 @@ func redactURL(raw string) string {
 	return raw
 }
 
-// scrubSecrets removes the passwords and tokens of the server URLs from a text that
-// may quote one, such as an error about a URL that does not parse.
-func scrubSecrets(text string, servers []string) string {
+// Scrub removes the passwords and tokens of the server URLs from a text that
+// may quote one, such as an error about a URL that does not parse or the name
+// of a connection that was called after its URL.
+func Scrub(text string, servers []string) string {
 	for _, raw := range servers {
-		if i := strings.Index(raw, "://"); i >= 0 {
-			if at := strings.LastIndex(raw, "@"); at > i {
-				secret := raw[i+3 : at]
-				// Without a colon it is a token.
-				if _, pass, has := strings.Cut(secret, ":"); has {
-					secret = pass
-				}
-				if secret != "" {
-					text = strings.ReplaceAll(text, secret, "xxxxx")
-				}
+		// The client library takes several servers in one text, with commas.
+		for _, server := range append([]string{raw}, strings.Split(raw, ",")...) {
+			if _, rest, has := strings.Cut(server, "://"); has {
+				server = rest
+			}
+			at := strings.LastIndex(server, "@")
+			if at < 0 {
+				continue
+			}
+			secret := server[:at]
+			// Without a colon it is a token.
+			if _, pass, has := strings.Cut(secret, ":"); has {
+				secret = pass
+			}
+			if secret = strings.TrimSpace(secret); secret != "" {
+				text = strings.ReplaceAll(text, secret, "xxxxx")
 			}
 		}
 	}

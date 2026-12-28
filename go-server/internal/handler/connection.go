@@ -88,8 +88,10 @@ func (h *ConnectionHandler) Connect(w http.ResponseWriter, r *http.Request) {
 		cfg.ID = generateID()
 	}
 	if cfg.Name == "" && len(cfg.Servers) > 0 {
-		cfg.Name = connection.RedactURLs(cfg.Servers[:1])[0]
+		cfg.Name = cfg.Servers[0]
 	}
+	// Everyone who may see the connection reads its name, which may be its URL.
+	cfg.Name = connection.Scrub(cfg.Name, append([]string{cfg.Name}, cfg.Servers...))
 	// A new connection is judged by the name it will have, and must not
 	// take the place of one the account may not see.
 	taken := h.Store.GetStatus(cfg.ID).Name != ""

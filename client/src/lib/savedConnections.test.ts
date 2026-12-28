@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { migrateLegacy, newSavedConnection, toConnectionConfig } from './savedConnections';
+import { migrateLegacy, newSavedConnection, serverName, toConnectionConfig } from './savedConnections';
 
 describe('savedConnections', () => {
   it('migrates the legacy host/port format and keeps credentials', () => {
@@ -71,5 +71,12 @@ describe('savedConnections', () => {
   it('does not duplicate a system subject the user already listed', () => {
     const cfg = toConnectionConfig(newSavedConnection({ subscriptions: ['$SYS.>'], sysTopics: { sys: true } }));
     expect(cfg.subscriptions).toEqual(['$SYS.>']);
+  });
+
+  it('names a connection after its server without the login in the URL', () => {
+    expect(serverName('nats://host:4222')).toBe('host:4222');
+    expect(serverName('nats://bob:pw@host:4222')).toBe('host:4222');
+    expect(serverName('tls://t0ken@host')).toBe('tls://host');
+    expect(serverName('bob:p@w@host, nats://u:pw@b')).toBe('host, b');
   });
 });

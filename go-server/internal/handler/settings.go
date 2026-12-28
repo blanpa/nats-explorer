@@ -64,33 +64,43 @@ func (h *SettingsHandler) All(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]interface{}{"entries": entries})
 }
 
-// withoutURLSecrets takes the passwords and tokens out of the URLs of saved
-// connections (nats://user:secret@host), which the store keeps where they
-// are: it only sets the credential fields apart.
+// withoutURLSecrets takes the passwords and tokens in the URLs of saved
+// connections (nats://user:secret@host) out of them, wherever they are
+// repeated: a connection may be named after its URL. The store itself only
+// sets the credential fields apart.
 func withoutURLSecrets(raw json.RawMessage) (json.RawMessage, error) {
 	var all []map[string]any
 	if err := json.Unmarshal(raw, &all); err != nil {
 		return nil, err
 	}
 	for _, c := range all {
-		for key, v := range c {
-			switch v := v.(type) {
-			case string:
-				if strings.Contains(v, "://") {
-					c[key] = connection.RedactURLs([]string{v})[0]
-				}
-			case []any:
-				for i, item := range v {
-					// A server is an address also without a scheme.
-					s, ok := item.(string)
-					if ok && (strings.EqualFold(key, "servers") || strings.Contains(s, "://")) {
-						v[i] = connection.RedactURLs([]string{s})[0]
-					}
+		var urls []string
+		eachText(c, func(key, text string) string {
+			// A server is an address also without a scheme.
+			if strings.EqualFold(key, "servers") || strings.Contains(text, "://") {
+				urls = append(urls, text)
+			}
+			return text
+		})
+		eachText(c, func(_, text string) string { return connection.Scrub(text, urls) })
+	}
+	return json.Marshal(all)
+}
+
+// eachText replaces every text of a saved connection, in lists too.
+func eachText(c map[string]any, replace func(key, text string) string) {
+	for key, v := range c {
+		switch v := v.(type) {
+		case string:
+			c[key] = replace(key, v)
+		case []any:
+			for i, item := range v {
+				if text, ok := item.(string); ok {
+					v[i] = replace(key, text)
 				}
 			}
 		}
 	}
-	return json.Marshal(all)
 }
 
 // splitConnections parts saved connections into those an account may use

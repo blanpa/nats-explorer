@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Plug, Trash2, Unplug } from 'lucide-react';
 import type { CliContext } from 'shared';
 import { api } from '../../lib/api';
-import { newSavedConnection, serverLabel, type SavedConnection } from '../../lib/savedConnections';
+import { newSavedConnection, serverLabel, serverName, type SavedConnection } from '../../lib/savedConnections';
 import { appInfo } from '../../lib/storage';
 import { toast } from '../ui/Toast';
 import { useStore } from '../../store';
@@ -109,7 +109,7 @@ export default function ConnectionDialog() {
     return {
       ...draft,
       servers,
-      name: draft.name.trim() || servers[0].replace(/^nats:\/\//, ''),
+      name: draft.name.trim() || serverName(servers[0]),
       subscriptions: draft.subscriptions.length ? draft.subscriptions : ['>'],
     };
   };

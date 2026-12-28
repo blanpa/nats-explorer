@@ -6,11 +6,11 @@ use std::sync::Arc;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use bytes::Bytes;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::task::block_in_place;
 
 use crate::auth::{Identity, Role};
-use crate::connection::redact_url;
+use crate::connection::scrub;
 use crate::http::{
     ApiError, ApiResult, Caller, bad_request, error, internal, json as answer, not_found, success,
 };
@@ -46,24 +46,37 @@ fn may_write(id: &Identity, key: &str) -> ApiResult<()> {
     Ok(())
 }
 
-/// Takes the passwords and tokens out of the URLs of saved connections
-/// (`nats://user:secret@host`), which the store keeps where they are: it only
-/// sets the credential fields apart.
+/// Takes the passwords and tokens in the URLs of saved connections
+/// (`nats://user:secret@host`) out of them, wherever they are repeated: a
+/// connection may be named after its URL. The store itself only sets the
+/// credential fields apart.
 fn redact_urls(saved: &mut Value) {
     let connections = saved.as_array_mut().into_iter().flatten();
-    for (key, value) in connections.filter_map(Value::as_object_mut).flatten() {
-        // A server is an address also without a scheme.
-        let server = key.eq_ignore_ascii_case("servers");
-        let redact = |v: &mut Value| {
-            if let Value::String(s) = v
-                && (server || s.contains("://"))
-            {
-                *s = redact_url(s);
+    for c in connections.filter_map(Value::as_object_mut) {
+        let mut urls = Vec::new();
+        each_text(c, |key, text| {
+            // A server is an address also without a scheme.
+            if key.eq_ignore_ascii_case("servers") || text.contains("://") {
+                urls.push(text.clone());
             }
-        };
+        });
+        each_text(c, |_, text| *text = scrub(text, &urls));
+    }
+}
+
+/// Visits every text of a saved connection, in lists too.
+fn each_text(c: &mut Map<String, Value>, mut visit: impl FnMut(&str, &mut String)) {
+    for (key, value) in c {
         match value {
-            Value::Array(items) => items.iter_mut().for_each(redact),
-            v => redact(v),
+            Value::String(s) => visit(key, s),
+            Value::Array(items) => {
+                for item in items {
+                    if let Value::String(s) = item {
+                        visit(key, s);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }

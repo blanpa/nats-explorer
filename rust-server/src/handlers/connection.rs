@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::jetstream::Js;
-use crate::connection::{Config, redact_url, round_trip};
+use crate::connection::{Config, redact_url, round_trip, scrub};
 use crate::http::{
     ApiResult, Body, Caller, Params, bad_gateway, bad_request, json as answer, not_found, success,
 };
@@ -66,8 +66,9 @@ pub async fn connect(State(app): State<Arc<App>>, Body(mut cfg): Body<Config>) -
     if cfg.name.is_empty() {
         cfg.name = cfg.servers.first().cloned().unwrap_or_default();
     }
-    // The UI names a connection after its URL when it has no name.
-    cfg.name = redact_url(&cfg.name);
+    // Everyone who may see the connection reads its name, which may be its URL.
+    let name = std::slice::from_ref(&cfg.name);
+    cfg.name = scrub(&cfg.name, &[name, &cfg.servers].concat());
     let id = cfg.id.clone();
     if app.store.get(&id).is_some() {
         app.disconnected(&id).await;

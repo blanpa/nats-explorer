@@ -4,7 +4,7 @@
 
 mod drop;
 mod log;
-pub use log::redact_url;
+pub use log::{redact_url, scrub};
 mod policy;
 mod ssh;
 mod store;

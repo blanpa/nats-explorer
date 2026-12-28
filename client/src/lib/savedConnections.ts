@@ -179,7 +179,20 @@ function sshConfig(saved: SavedConnection): ConnectionConfig['ssh'] {
 }
 
 export function serverLabel(saved: SavedConnection): string {
-  return saved.servers.map(s => s.replace(/^nats:\/\//, '')).join(', ');
+  return saved.servers.map(serverName).join(', ');
+}
+
+/** A server URL as a name for it: a password or token in it is nobody else's business. */
+export function serverName(url: string): string {
+  return url
+    .split(',')
+    .map(s =>
+      s
+        .trim()
+        .replace(/^nats:\/\//, '')
+        .replace(/^([a-z]+:\/\/)?.*@/, '$1'),
+    )
+    .join(', ');
 }
 
 /** Only the credentials matching the chosen system-account auth method are sent. */

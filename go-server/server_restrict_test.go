@@ -216,7 +216,7 @@ func TestServerSavedConnectionsPerAccount(t *testing.T) {
 	}
 	const key = "/api/settings/ne.connections.v2"
 	type list []map[string]any
-	prod := map[string]any{"id": "p1", "name": "prod", "pass": "prod-pw", "servers": []string{"nats://u:url-pw@prod:4222", "tok-pw@prod2"}}
+	prod := map[string]any{"id": "p1", "name": "prod u:url-pw@prod:4222", "pass": "prod-pw", "servers": []string{"nats://u:url-pw@prod:4222,b:url2-pw@prod", "tok-pw@prod2"}}
 	if st := as("ops").do("PUT", key, list{prod, {"id": "l1", "name": "lab-1", "pass": "lab-pw"}}, nil); st != 200 {
 		t.Fatalf("save: %d", st)
 	}

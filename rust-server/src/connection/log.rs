@@ -71,6 +71,9 @@ impl EventLog {
 
 /// A server URL as it may be shown: a password or a token in it is replaced.
 pub fn redact_url(raw: &str) -> String {
+    if raw.contains(',') {
+        return scrub(raw, &[raw.to_string()]);
+    }
     // The scheme may be left out, see `normalize_servers`.
     if !raw.contains("://") {
         let shown = redact_url(&format!("nats://{raw}"));
@@ -90,18 +93,20 @@ pub fn redact_url(raw: &str) -> String {
     }
 }
 
-/// Removes the passwords and tokens of the server URLs from a text that may quote one.
+/// Removes the passwords and tokens of the server URLs from a text that may
+/// quote one, such as the name of a connection that was called after its URL.
 pub fn scrub(text: &str, servers: &[String]) -> String {
     let mut out = text.to_string();
-    for raw in servers {
-        let Some((_, rest)) = raw.split_once("://") else {
-            continue;
-        };
+    // The server in Go takes several servers in one text, with commas, and may
+    // read the same settings.
+    let each = |raw| std::iter::once(raw).chain(str::split(raw, ','));
+    for server in servers.iter().flat_map(|raw| each(raw.as_str())) {
+        let rest = server.split_once("://").map_or(server, |(_, rest)| rest);
         let Some((user, _)) = rest.rsplit_once('@') else {
             continue;
         };
         // Without a colon it is a token.
-        let secret = user.split_once(':').map_or(user, |(_, pass)| pass);
+        let secret = user.split_once(':').map_or(user, |(_, pass)| pass).trim();
         if !secret.is_empty() {
             out = out.replace(secret, "xxxxx");
         }
@@ -160,6 +165,8 @@ mod tests {
             scrub("cannot dial u:geheim@h", &servers),
             "cannot dial u:xxxxx@h"
         );
+        let several = redact_url("nats://u:one@a:4222, bob:two@b,three@c");
+        assert!(["one", "two", "three"].iter().all(|s| !several.contains(s)));
     }
 
     #[test]
