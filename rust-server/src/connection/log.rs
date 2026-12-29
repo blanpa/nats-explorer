@@ -71,33 +71,28 @@ impl EventLog {
 }
 
 /// A server URL as it may be shown: a password or a token in it is replaced.
+/// It goes by the text alone. A URL that a parser reads another way than it was
+/// meant -- a password with a slash or an @ in it -- shows nothing in front of
+/// its last @.
 pub fn redact_url(raw: &str) -> String {
-    if raw.contains(',') {
-        return scrub(raw, &[raw.to_string()]);
+    let (scheme, rest) = cut_scheme(raw);
+    let Some((login, host)) = rest.rsplit_once('@') else {
+        return raw.to_string();
+    };
+    match login.split_once(':') {
+        Some((user, _)) if !login.contains(['@', '/', '?', '#', ',', ';', ' ']) => {
+            format!("{scheme}{user}:xxxxx@{host}")
+        }
+        _ => format!("{scheme}xxxxx@{host}"),
     }
-    // The scheme may be left out, see `normalize_servers`.
-    if !raw.contains("://") {
-        let shown = redact_url(&format!("nats://{raw}"));
-        return shown.trim_start_matches("nats://").into();
-    }
-    match url::Url::parse(raw) {
-        // An @ behind the host: the password has a slash in it, or the like,
-        // and what was parsed is not what was meant. Nothing before it is shown.
-        Ok(u) if u[url::Position::AfterPort..].contains('@') => {
-            let (scheme, rest) = raw.split_once("://").unwrap_or(("nats", raw));
-            let (_, shown) = rest.rsplit_once('@').unwrap_or_default();
-            format!("{scheme}://xxxxx@{shown}")
-        }
-        Ok(mut u) if u.password().is_some() => {
-            let _ = u.set_password(Some("xxxxx"));
-            u.to_string()
-        }
-        Ok(mut u) if !u.username().is_empty() => {
-            let _ = u.set_username("xxxxx");
-            u.to_string()
-        }
-        Ok(_) => raw.to_string(),
-        Err(_) => scrub(raw, &[raw.to_string()]),
+}
+
+/// Parts "nats://" from the rest. The scheme may be left out, see
+/// `normalize_servers`.
+fn cut_scheme(raw: &str) -> (&str, &str) {
+    match raw.find("://") {
+        Some(i) if !raw[..i].contains([':', '@']) => raw.split_at(i + 3),
+        _ => ("", raw),
     }
 }
 
@@ -111,13 +106,14 @@ pub fn scrub(text: &str, servers: &[String]) -> String {
 /// first: a secret that is part of another, or of what stands in for one,
 /// changes nothing.
 pub fn scrubber(servers: &[String]) -> impl Fn(&str) -> String {
+    // Without a colon it is a token.
+    let secret = |login| str::split_once(login, ':').map_or(login, |(_, pass)| pass);
     let secrets = |server| {
-        let rest = str::split_once(server, "://").map_or(server, |(_, rest)| rest);
-        let user = rest.rsplit_once('@').map_or("", |(user, _)| user);
-        // Without a colon it is a token, also when another @ follows.
-        let token = user.split('@').next().filter(|t| !t.contains(':'));
-        let secret = user.split_once(':').map_or(user, |(_, pass)| pass);
-        [secret.trim(), token.unwrap_or("").trim()]
+        let (_, rest) = cut_scheme(str::trim(server));
+        // The login ends at the last @ or, if the path has one, at the first.
+        let last = rest.rsplit_once('@').map_or("", |(login, _)| login);
+        let first = rest.split_once('@').map_or("", |(login, _)| login);
+        [secret(last).trim(), secret(first).trim()]
     };
     // The server in Go takes several servers in one text, with commas, and may
     // read the same settings.
@@ -200,12 +196,20 @@ mod tests {
             "u:p?a@word@h",
             "nats://u:p#word@h",
             "nats://word@h:4222/x@y",
+            "nats://u:word@h:4222/x@y",
+            "u:word@c://d",
+            "@",
+            "://@",
         ] {
             let got = redact_url(odd);
             assert!(!got.contains("word") && !got.contains("one"), "{got}");
         }
-        let odd = "nats://word@h:4222/x@y".to_string();
-        assert!(!scrub("word at h", &[odd]).contains("word"));
+        for odd in ["nats://word@h:4222/x@y", "nats://u:word@h:4222/x@y"] {
+            assert!(!scrub("word at h", &[odd.into()]).contains("word"));
+        }
+        for plain in ["nats://h:4222/%40", "nats://h:4222/#%40", "h", ""] {
+            assert_eq!(redact_url(plain), plain);
+        }
         // Neither the order nor a secret inside of another one or of its
         // replacement changes the outcome.
         let mut many: Vec<_> = ["u:x@a", "u:xy@b", "u:xyz@c"].map(String::from).into();

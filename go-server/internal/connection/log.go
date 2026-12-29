@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -344,32 +343,29 @@ func RedactURLs(servers []string) []string {
 	return out
 }
 
+// redactURL goes by the text alone. A URL that a parser reads another way than
+// it was meant -- a password with a slash or an @ in it -- shows nothing in
+// front of its last @.
 func redactURL(raw string) string {
-	if strings.Contains(raw, ",") {
-		return Scrub(raw, []string{raw})
+	scheme, rest := cutScheme(raw)
+	at := strings.LastIndex(rest, "@")
+	if at < 0 {
+		return raw
 	}
-	// The scheme may be left out, see normalizeServers.
-	if !strings.Contains(raw, "://") {
-		return strings.TrimPrefix(redactURL("nats://"+raw), "nats://")
+	user, _, has := strings.Cut(rest[:at], ":")
+	if !has || strings.ContainsAny(rest[:at], "@/?#,; ") {
+		return scheme + "xxxxx" + rest[at:]
 	}
-	u, err := url.Parse(raw)
-	// An @ behind the host: the password has a slash in it, or the like, and
-	// what was parsed is not what was meant. Nothing before it is shown.
-	if err == nil && strings.Contains(u.Path+u.RawQuery+u.Fragment+u.Opaque, "@") {
-		scheme, rest, _ := strings.Cut(raw, "://")
-		return scheme + "://xxxxx" + rest[strings.LastIndex(rest, "@"):]
+	return scheme + user + ":xxxxx" + rest[at:]
+}
+
+// cutScheme parts "nats://" from the rest. The scheme may be left out, see
+// normalizeServers.
+func cutScheme(raw string) (scheme, rest string) {
+	if i := strings.Index(raw, "://"); i >= 0 && !strings.ContainsAny(raw[:i], ":@") {
+		return raw[:i+3], raw[i+3:]
 	}
-	if err != nil {
-		return Scrub(raw, []string{raw})
-	}
-	if _, has := u.User.Password(); has {
-		return u.Redacted()
-	}
-	if u.User.Username() != "" {
-		u.User = url.User("xxxxx")
-		return u.String()
-	}
-	return raw
+	return "", raw
 }
 
 // Scrub removes the passwords and tokens of the server URLs from a text that
@@ -387,23 +383,21 @@ func Scrubber(servers []string) *strings.Replacer {
 	for _, raw := range servers {
 		// The client library takes several servers in one text, with commas.
 		for _, server := range append([]string{raw}, strings.Split(raw, ",")...) {
-			if _, rest, has := strings.Cut(server, "://"); has {
-				server = rest
-			}
+			_, server = cutScheme(strings.TrimSpace(server))
 			at := strings.LastIndex(server, "@")
 			if at < 0 {
 				continue
 			}
-			secret := server[:at]
-			// Without a colon it is a token, also when another @ follows.
-			if token, _, _ := strings.Cut(secret, "@"); token != "" && !strings.Contains(token, ":") {
-				found[token] = true
-			}
-			if _, pass, has := strings.Cut(secret, ":"); has {
-				secret = pass
-			}
-			if secret = strings.TrimSpace(secret); secret != "" {
-				found[secret] = true
+			// The login ends at the last @ or, if the path has one, at the first.
+			first, _, _ := strings.Cut(server, "@")
+			for _, login := range []string{server[:at], first} {
+				// Without a colon it is a token.
+				if _, pass, has := strings.Cut(login, ":"); has {
+					login = pass
+				}
+				if login = strings.TrimSpace(login); login != "" {
+					found[login] = true
+				}
 			}
 		}
 	}
