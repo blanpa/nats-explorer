@@ -166,10 +166,13 @@ func TestConnectionLogHidesURLPasswords(t *testing.T) {
 	if got := RedactURLs([]string{"nats://u:one@a:4222, bob:two@b,three@c"})[0]; strings.Contains(got, "one") || strings.Contains(got, "two") || strings.Contains(got, "three") {
 		t.Fatalf("several in one: %q", got)
 	}
-	for _, odd := range []string{"nats://u:p@ss/word@h", "nats://u:one@h;nats://v:word@i", "u:p?a@word@h", "nats://u:p#word@h"} {
+	for _, odd := range []string{"nats://u:p@ss/word@h", "nats://u:one@h;nats://v:word@i", "u:p?a@word@h", "nats://u:p#word@h", "nats://word@h:4222/x@y"} {
 		if got := RedactURLs([]string{odd})[0]; strings.Contains(got, "word") || strings.Contains(got, "one") {
 			t.Fatalf("%s: %q", odd, got)
 		}
+	}
+	if got := Scrub("word at h", []string{"nats://word@h:4222/x@y"}); strings.Contains(got, "word") {
+		t.Fatalf("a token before a path with an @: %q", got)
 	}
 	// Neither the order nor a secret inside of another one or of its
 	// replacement changes the outcome.

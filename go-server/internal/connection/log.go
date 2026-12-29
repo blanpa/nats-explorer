@@ -354,8 +354,12 @@ func redactURL(raw string) string {
 	}
 	u, err := url.Parse(raw)
 	// An @ behind the host: the password has a slash in it, or the like, and
-	// what was parsed is not what was meant.
-	if err != nil || strings.Contains(u.Path+u.RawQuery+u.Fragment+u.Opaque, "@") {
+	// what was parsed is not what was meant. Nothing before it is shown.
+	if err == nil && strings.Contains(u.Path+u.RawQuery+u.Fragment+u.Opaque, "@") {
+		scheme, rest, _ := strings.Cut(raw, "://")
+		return scheme + "://xxxxx" + rest[strings.LastIndex(rest, "@"):]
+	}
+	if err != nil {
 		return Scrub(raw, []string{raw})
 	}
 	if _, has := u.User.Password(); has {
@@ -391,7 +395,10 @@ func Scrubber(servers []string) *strings.Replacer {
 				continue
 			}
 			secret := server[:at]
-			// Without a colon it is a token.
+			// Without a colon it is a token, also when another @ follows.
+			if token, _, _ := strings.Cut(secret, "@"); token != "" && !strings.Contains(token, ":") {
+				found[token] = true
+			}
 			if _, pass, has := strings.Cut(secret, ":"); has {
 				secret = pass
 			}

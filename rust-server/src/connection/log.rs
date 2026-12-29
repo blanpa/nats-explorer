@@ -82,8 +82,12 @@ pub fn redact_url(raw: &str) -> String {
     }
     match url::Url::parse(raw) {
         // An @ behind the host: the password has a slash in it, or the like,
-        // and what was parsed is not what was meant.
-        Ok(u) if u[url::Position::AfterPort..].contains('@') => scrub(raw, &[raw.to_string()]),
+        // and what was parsed is not what was meant. Nothing before it is shown.
+        Ok(u) if u[url::Position::AfterPort..].contains('@') => {
+            let (scheme, rest) = raw.split_once("://").unwrap_or(("nats", raw));
+            let (_, shown) = rest.rsplit_once('@').unwrap_or_default();
+            format!("{scheme}://xxxxx@{shown}")
+        }
         Ok(mut u) if u.password().is_some() => {
             let _ = u.set_password(Some("xxxxx"));
             u.to_string()
@@ -107,18 +111,20 @@ pub fn scrub(text: &str, servers: &[String]) -> String {
 /// first: a secret that is part of another, or of what stands in for one,
 /// changes nothing.
 pub fn scrubber(servers: &[String]) -> impl Fn(&str) -> String {
-    let secret = |server| {
+    let secrets = |server| {
         let rest = str::split_once(server, "://").map_or(server, |(_, rest)| rest);
-        let (user, _) = rest.rsplit_once('@')?;
-        // Without a colon it is a token.
-        let secret = user.split_once(':').map_or(user, |(_, pass)| pass).trim();
-        (!secret.is_empty()).then_some(secret)
+        let user = rest.rsplit_once('@').map_or("", |(user, _)| user);
+        // Without a colon it is a token, also when another @ follows.
+        let token = user.split('@').next().filter(|t| !t.contains(':'));
+        let secret = user.split_once(':').map_or(user, |(_, pass)| pass);
+        [secret.trim(), token.unwrap_or("").trim()]
     };
     // The server in Go takes several servers in one text, with commas, and may
     // read the same settings.
     let each = |raw| std::iter::once(raw).chain(str::split(raw, ','));
     let servers = servers.iter().flat_map(|raw| each(raw.as_str()));
-    let secrets: HashSet<&str> = servers.filter_map(secret).collect();
+    let mut secrets: HashSet<&str> = servers.flat_map(secrets).collect();
+    secrets.remove("");
     let find = AhoCorasick::builder()
         .match_kind(MatchKind::LeftmostLongest)
         .build(secrets)
@@ -193,10 +199,13 @@ mod tests {
             "nats://u:one@h;nats://v:word@i",
             "u:p?a@word@h",
             "nats://u:p#word@h",
+            "nats://word@h:4222/x@y",
         ] {
             let got = redact_url(odd);
             assert!(!got.contains("word") && !got.contains("one"), "{got}");
         }
+        let odd = "nats://word@h:4222/x@y".to_string();
+        assert!(!scrub("word at h", &[odd]).contains("word"));
         // Neither the order nor a secret inside of another one or of its
         // replacement changes the outcome.
         let mut many: Vec<_> = ["u:x@a", "u:xy@b", "u:xyz@c"].map(String::from).into();
