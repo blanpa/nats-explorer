@@ -18,6 +18,8 @@ use crate::{filter, godur};
 #[derive(Default)]
 pub struct Config {
     pub port: u16,
+    /// The one address to listen on; empty means every interface.
+    pub bind_addr: String,
     pub public_path: Option<PathBuf>,
     /// "" or a prefix with a leading slash, for a proxy that keeps it.
     pub base_path: String,
@@ -162,6 +164,7 @@ impl Config {
         let smtp_from = var("SMTP_FROM");
         Ok(Config {
             port,
+            bind_addr: var("BIND_ADDR"),
             public_path: path("PUBLIC_PATH"),
             base_path,
             auth_token: var("AUTH_TOKEN"),

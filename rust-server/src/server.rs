@@ -801,11 +801,15 @@ pub async fn serve(
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), String> {
     let port = app.cfg.port;
-    // Both protocols where the system has both.
-    let listener = match TcpListener::bind(("::", port)).await {
-        Ok(l) => Ok(l),
-        Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => Err(e),
-        Err(_) => TcpListener::bind(("0.0.0.0", port)).await,
+    let listener = match app.cfg.bind_addr.as_str() {
+        // Both protocols where the system has both.
+        "" => match TcpListener::bind(("::", port)).await {
+            Err(e) if e.kind() != std::io::ErrorKind::AddrInUse => {
+                TcpListener::bind(("0.0.0.0", port)).await
+            }
+            bound => bound,
+        },
+        addr => TcpListener::bind((addr, port)).await,
     };
     let listener = listener.map_err(|e| format!("port {port}: {e}"))?;
     if !app.cfg.base_path.is_empty() {

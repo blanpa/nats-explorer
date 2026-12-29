@@ -110,6 +110,7 @@ The server is configured by environment variables. The ones most often needed:
 | Variable | Default | Description |
 | --- | --- | --- |
 | `PORT` | `3002` | HTTP server port |
+| `BIND_ADDR` | all | The one address to listen on, such as `127.0.0.1` |
 | `AUTH_TOKEN` | -- | One shared token; every API and websocket request needs it, the UI asks once and keeps a session cookie |
 | `AUTH_USERS` | -- | Users file (`name:role:bcrypt-hash`) with the roles `admin` and `viewer`; `nats-explorer hash-password` prints a hash |
 | `STORAGE_DIR` | -- | Keep connections, templates and preferences on the server instead of in the browser; credentials go to the system keyring |

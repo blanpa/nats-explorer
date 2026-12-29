@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -165,7 +166,9 @@ func main() {
 	// A signal closes the listener first and the server afterwards, so the
 	// persistent history flushes its last batch instead of being killed
 	// mid-write.
-	srv := &http.Server{Addr: fmt.Sprintf(":%s", port), Handler: app}
+	// BIND_ADDR narrows it to one address, such as 127.0.0.1 for this machine
+	// only; without it every interface is served.
+	srv := &http.Server{Addr: net.JoinHostPort(os.Getenv("BIND_ADDR"), port), Handler: app}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	go func() {

@@ -6,6 +6,7 @@ All notable changes to NATS Explorer. The format follows [Keep a Changelog](http
 
 ### Added
 - **The version in Rust.** `rust-server/` is the whole application a second time: the server on async-nats, the official Rust client, and the desktop app for Windows, macOS and Linux on Tauri, with in-app updates. It has the same UI and API and reads the same settings, environment variables and history database, so either can take over from the other. The desktop app is part of the releases as `nats-explorer-rust-desktop-*` and installs next to the one in Go; the server is built from source. `rust-server/PORTING.md` lists the differences.
+- **`BIND_ADDR`.** Both servers can listen on one address only: `BIND_ADDR=127.0.0.1` keeps a server without a login to its own machine.
 
 ### Security
 - **Session keys were part of the settings.** On a server with `STORAGE_DIR` and accounts, `GET /api/settings` answered every signed-in user, viewers included, with the session keys of everyone and the hashes of the personal tokens; with an admin's key a viewer became that admin. It has been so since 0.6.0. The settings API neither shows nor takes these entries now, and the UI removes the copies it kept in the browser. Update, then stop the server and delete the entry `ne.auth.sessions.v1` from `settings.json` to end every session that may have been read; everybody signs in again.

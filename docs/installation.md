@@ -119,6 +119,7 @@ There is also [a version in Rust]({{ site.baseurl }}{% link rust-server.md %}) w
 | Variable | Default | Description |
 |:-- |:-- |:-- |
 | `PORT` | `3002` | HTTP port of the web UI and API |
+| `BIND_ADDR` | all | The one address to listen on. `127.0.0.1` makes a server without a login reachable from its own machine only. Not in a container: there the published port decides (`-p 127.0.0.1:3002:3002`) |
 | `PUBLIC_PATH` | built in | Serve the UI from this folder instead of the copy built into the binary. Binaries built without it (`go run`) look for `public/` next to them or `client/dist` in a checkout |
 | `AUTH_TOKEN` | unset | When set, every API and websocket call needs this token. The UI asks for it once; the backend answers with a session cookie that lasts a day |
 | `OIDC_ISSUER` | unset | Single sign-on: the issuer URL of an OpenID Connect provider (Keycloak, Entra ID, Okta, Google, Authentik). Needs `OIDC_CLIENT_ID` and, for a confidential client, `OIDC_CLIENT_SECRET`; the callback is `<base>/api/oidc/callback`, or `OIDC_REDIRECT_URL`. `OIDC_ROLE_CLAIM` (default `groups`) is read for `OIDC_ADMIN_VALUES`, which make an admin, and `OIDC_ALLOWED_VALUES`, which, when set, are required to get in at all; `OIDC_CONNECTIONS_CLAIM` names a claim that narrows the connections a user sees. With it set, a user without a value for that claim is refused; an admin without one sees every connection |
