@@ -80,7 +80,9 @@ pub fn redact_url(raw: &str) -> String {
         return raw.to_string();
     };
     match login.split_once(':') {
-        Some((user, _)) if !login.contains(['@', '/', '?', '#', ',', ';', ' ']) => {
+        Some((user, pass))
+            if !pass.is_empty() && !login.contains(['@', '/', '?', '#', ',', ';', ' ']) =>
+        {
             format!("{scheme}{user}:xxxxx@{host}")
         }
         _ => format!("{scheme}xxxxx@{host}"),
@@ -106,8 +108,12 @@ pub fn scrub(text: &str, servers: &[String]) -> String {
 /// first: a secret that is part of another, or of what stands in for one,
 /// changes nothing.
 pub fn scrubber(servers: &[String]) -> impl Fn(&str) -> String {
-    // Without a colon it is a token.
-    let secret = |login| str::split_once(login, ':').map_or(login, |(_, pass)| pass);
+    // Without a password the name is a token.
+    let secret = |login| match str::split_once(login, ':') {
+        Some((token, "")) => token,
+        Some((_, pass)) => pass,
+        None => login,
+    };
     let secrets = |server| {
         let (_, rest) = cut_scheme(str::trim(server));
         // The login ends at the last @ or, if the path has one, at the first.
@@ -198,13 +204,18 @@ mod tests {
             "nats://word@h:4222/x@y",
             "nats://u:word@h:4222/x@y",
             "u:word@c://d",
+            "nats://word:@h",
             "@",
             "://@",
         ] {
             let got = redact_url(odd);
             assert!(!got.contains("word") && !got.contains("one"), "{got}");
         }
-        for odd in ["nats://word@h:4222/x@y", "nats://u:word@h:4222/x@y"] {
+        for odd in [
+            "nats://word:@h",
+            "nats://word@h:4222/x@y",
+            "nats://u:word@h:4222/x@y",
+        ] {
             assert!(!scrub("word at h", &[odd.into()]).contains("word"));
         }
         for plain in ["nats://h:4222/%40", "nats://h:4222/#%40", "h", ""] {

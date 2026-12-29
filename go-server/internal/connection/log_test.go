@@ -166,12 +166,12 @@ func TestConnectionLogHidesURLPasswords(t *testing.T) {
 	if got := RedactURLs([]string{"nats://u:one@a:4222, bob:two@b,three@c"})[0]; strings.Contains(got, "one") || strings.Contains(got, "two") || strings.Contains(got, "three") {
 		t.Fatalf("several in one: %q", got)
 	}
-	for _, odd := range []string{"nats://u:p@ss/word@h", "nats://u:one@h;nats://v:word@i", "u:p?a@word@h", "nats://u:p#word@h", "nats://word@h:4222/x@y", "nats://u:word@h:4222/x@y", "u:word@c://d", "@", "://@"} {
+	for _, odd := range []string{"nats://u:p@ss/word@h", "nats://u:one@h;nats://v:word@i", "u:p?a@word@h", "nats://u:p#word@h", "nats://word@h:4222/x@y", "nats://u:word@h:4222/x@y", "u:word@c://d", "nats://word:@h", "@", "://@"} {
 		if got := RedactURLs([]string{odd})[0]; strings.Contains(got, "word") || strings.Contains(got, "one") {
 			t.Fatalf("%s: %q", odd, got)
 		}
 	}
-	for _, odd := range []string{"nats://word@h:4222/x@y", "nats://u:word@h:4222/x@y"} {
+	for _, odd := range []string{"nats://word:@h", "nats://word@h:4222/x@y", "nats://u:word@h:4222/x@y"} {
 		if got := Scrub("word at h", []string{odd}); strings.Contains(got, "word") {
 			t.Fatalf("%s: %q", odd, got)
 		}

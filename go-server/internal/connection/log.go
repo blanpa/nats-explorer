@@ -352,8 +352,9 @@ func redactURL(raw string) string {
 	if at < 0 {
 		return raw
 	}
-	user, _, has := strings.Cut(rest[:at], ":")
-	if !has || strings.ContainsAny(rest[:at], "@/?#,; ") {
+	// Without a password the name is a token.
+	user, pass, _ := strings.Cut(rest[:at], ":")
+	if pass == "" || strings.ContainsAny(rest[:at], "@/?#,; ") {
 		return scheme + "xxxxx" + rest[at:]
 	}
 	return scheme + user + ":xxxxx" + rest[at:]
@@ -391,8 +392,9 @@ func Scrubber(servers []string) *strings.Replacer {
 			// The login ends at the last @ or, if the path has one, at the first.
 			first, _, _ := strings.Cut(server, "@")
 			for _, login := range []string{server[:at], first} {
-				// Without a colon it is a token.
-				if _, pass, has := strings.Cut(login, ":"); has {
+				// Without a password the name is a token.
+				user, pass, _ := strings.Cut(login, ":")
+				if login = user; pass != "" {
 					login = pass
 				}
 				if login = strings.TrimSpace(login); login != "" {
