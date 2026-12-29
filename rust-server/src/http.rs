@@ -11,7 +11,7 @@ use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::auth::Identity;
 
@@ -96,9 +96,22 @@ impl<S: Sync> FromRequestParts<S> for Params {
     }
 }
 
-/// A JSON body, whatever its content type says. A `null` member counts as
-/// absent.
+/// A JSON object as the body, whatever its content type says. A `null` member
+/// counts as absent.
 pub struct Body<T>(pub T);
+
+/// A JSON array as the body.
+pub struct List<T>(pub Vec<T>);
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for List<T> {
+    type Rejection = ApiError;
+    async fn from_request(req: Request, state: &S) -> Result<Self, ApiError> {
+        let data = Bytes::from_request(req, state)
+            .await
+            .map_err(|e| ApiError(e.status(), e.body_text()))?;
+        serde_json::from_slice(&data).map(List).map_err(bad_request)
+    }
+}
 
 impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Body<T> {
     type Rejection = ApiError;
@@ -110,12 +123,12 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for Body<T> {
     }
 }
 
+/// Only an object: serde fills a struct from an array as well, by position, and
+/// the check of the connection a body names (`auth::Named`) goes by the keys.
 pub fn parse_body<T: DeserializeOwned>(data: &[u8]) -> ApiResult<T> {
-    let mut v: Value = serde_json::from_slice(data).map_err(bad_request)?;
-    if let Value::Object(m) = &mut v {
-        m.retain(|_, v| !v.is_null());
-    }
-    serde_json::from_value(v).map_err(bad_request)
+    let mut m: Map<String, Value> = serde_json::from_slice(data).map_err(bad_request)?;
+    m.retain(|_, v| !v.is_null());
+    serde_json::from_value(Value::Object(m)).map_err(bad_request)
 }
 
 /// Who sent the request, put there by [`crate::auth::require`].
@@ -161,4 +174,24 @@ pub fn set_cookie(
     let secure = if is_https(headers) { "; Secure" } else { "" };
     let v = format!("{name}={value}; Path=/; Max-Age={max_age}; HttpOnly{secure}; SameSite=Lax");
     (header::SET_COOKIE, v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_object_is_a_body() {
+        #[derive(Debug, Default, serde::Deserialize)]
+        #[serde(rename_all = "camelCase", default)]
+        struct Named {
+            conn_id: String,
+        }
+        let read = |body: &str| parse_body::<Named>(body.as_bytes()).map(|b| b.conn_id);
+        assert_eq!(read(r#"{"connId":"prod"}"#).ok().as_deref(), Some("prod"));
+        assert_eq!(read(r#"{"connId":null}"#).ok().as_deref(), Some(""));
+        for body in [r#"["prod"]"#, "null", "1", ""] {
+            assert!(read(body).is_err(), "{body}");
+        }
+    }
 }

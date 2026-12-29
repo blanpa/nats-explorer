@@ -16,7 +16,7 @@ use super::{Alert, Engine, Event, Maintenance, Rule};
 use crate::filter;
 use crate::history::db::{Page, Scope};
 use crate::http::{
-    ApiError, ApiResult, Body, Caller, Params, bad_request, json as answer, not_found,
+    ApiError, ApiResult, Body, Caller, List, Params, bad_request, json as answer, not_found,
 };
 use crate::message::NatsMessage;
 use crate::server::App;
@@ -106,7 +106,7 @@ pub async fn rules(State(app): State<Arc<App>>) -> ApiResult {
     answer(json!({ "rules": app.alerts.rules() }))
 }
 
-pub async fn put_rules(state: State<Arc<App>>, Body(rules): Body<Vec<Rule>>) -> ApiResult {
+pub async fn put_rules(state: State<Arc<App>>, List(rules): List<Rule>) -> ApiResult {
     set_rules(&state, rules)?;
     self::rules(state).await
 }
@@ -161,10 +161,7 @@ pub async fn maintenance(State(app): State<Arc<App>>) -> ApiResult {
     answer(json!({ "windows": app.alerts.maintenance() }))
 }
 
-pub async fn put_maintenance(
-    state: State<Arc<App>>,
-    Body(list): Body<Vec<Maintenance>>,
-) -> ApiResult {
+pub async fn put_maintenance(state: State<Arc<App>>, List(list): List<Maintenance>) -> ApiResult {
     state.alerts.set_maintenance(list).map_err(bad_request)?;
     save(&state, MAINTENANCE_KEY, state.alerts.maintenance());
     state.alerts.flush();
