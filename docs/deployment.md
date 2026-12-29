@@ -230,7 +230,7 @@ was built from. See [License]({{ site.baseurl }}{% link license.md %}).
 Pushing a `v*` tag runs `.github/workflows/release.yml`:
 
 1. **frontend** -- builds and tests the UI once
-2. **desktop-linux / desktop-windows / desktop-macos** -- build the installers on their native runners and smoke-test them (Linux and macOS: launch under a display and check API, UI and websocket; Windows: silent install, launch, check, uninstall). The Windows job also packs the Microsoft Store package (MSIX), installs it with a throwaway signature, starts it and removes it again
+2. **desktop-linux / desktop-windows / desktop-macos**, and **desktop-rust** for the app in Rust on the same three systems -- build the installers on their native runners and smoke-test them (Linux and macOS: launch under a display and check API, UI and websocket; Windows: silent install, launch, check, uninstall). The Windows job also packs the Microsoft Store package (MSIX), installs it with a throwaway signature, starts it and removes it again
 3. **flatpak** -- the Flatpak the way Flathub builds it, from source and offline, then the same smoke test inside the sandbox
 4. **server** -- headless binaries for five OS/arch pairs
 5. **docker** -- image on GHCR tagged with the version
@@ -244,6 +244,7 @@ A manual `workflow_dispatch` run produces the artifacts without publishing. The 
 | `nats-explorer-desktop-<v>-windows-x64-setup.exe`, `.zip` | Windows desktop |
 | `nats-explorer-desktop-<v>-macos-universal.dmg`, `.zip` | macOS desktop |
 | `nats-explorer-desktop-<v>-linux-x64.AppImage`, `.deb`, `.tar.gz` | Linux desktop |
+| `nats-explorer-rust-desktop-<v>-…` | the desktop app [in Rust]({{ site.baseurl }}{% link rust-server.md %}), the same formats |
 | `nats-explorer-server-<v>-{linux-x64,linux-arm64,windows-x64,macos-x64,macos-arm64}` | Server |
 | `ghcr.io/blanpa/nats-explorer:<v>` | Docker |
 

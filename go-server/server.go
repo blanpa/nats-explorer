@@ -432,6 +432,9 @@ func createServer(staticFS fs.FS, cfg serverConfig) *appServer {
 	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Compress(5, "application/json"))
+	if cfg.mode == "desktop" {
+		r.Use(onlyTheApp)
+	}
 
 	// PPROF=1 exposes Go's profiler under /debug/pprof for load investigations.
 	if cfg.pprof {

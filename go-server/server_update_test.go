@@ -157,3 +157,37 @@ func TestServerUpdateFromFile(t *testing.T) {
 		t.Fatalf("server: %d", code)
 	}
 }
+
+// The desktop app has no login: a page of another site must not read it
+// either, by pointing a name of its own at the loopback address.
+func TestServerDesktopOnlyOnLoopback(t *testing.T) {
+	srv := newTestServer(t, serverConfig{mode: "desktop", updater: update.New("dev")})
+	own := strings.TrimPrefix(srv.URL, "http://")
+	_, port, _ := strings.Cut(own, ":")
+	for _, c := range []struct {
+		host, origin string
+		want         int
+	}{
+		{own, "", 200},
+		{own, srv.URL, 200},
+		{"localhost:" + port, "", 200},
+		{"evil.example:" + port, "", 403},
+		{"127.0.0.1.evil.example:" + port, "", 403},
+		{own, "http://127.0.0.1:1", 403},
+		{own, "null", 403},
+	} {
+		req, _ := http.NewRequest("GET", srv.URL+"/api/connections", nil)
+		req.Host = c.host
+		if c.origin != "" {
+			req.Header.Set("Origin", c.origin)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != c.want {
+			t.Errorf("host %s, origin %q: %d, want %d", c.host, c.origin, res.StatusCode, c.want)
+		}
+	}
+}

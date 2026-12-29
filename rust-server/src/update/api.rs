@@ -7,14 +7,12 @@ use std::sync::Arc;
 
 use axum::extract::multipart::{Field, MultipartRejection};
 use axum::extract::{Multipart, State};
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::StatusCode;
 use tempfile::NamedTempFile;
 use tokio::task::block_in_place;
 
 use super::{Status, Updater};
-use crate::http::{
-    self, ApiError, ApiResult, bad_request, error, host, internal, json as answer, not_found,
-};
+use crate::http::{ApiError, ApiResult, bad_request, internal, json as answer, not_found};
 use crate::server::App;
 
 /// The largest desktop package is around 30 MB.
@@ -31,54 +29,40 @@ pub async fn status(State(app): State<Arc<App>>) -> ApiResult {
     })
 }
 
-/// The updater, for a request that may use it: a web page of another origin
-/// does not get to replace the app, which listens on loopback without a login.
-fn updater<'a>(app: &'a App, headers: &HeaderMap) -> ApiResult<&'a Arc<Updater>> {
-    let updater = app
-        .cfg
+/// The updater. That a request comes from the app itself is checked before, see
+/// `server::only_the_app`.
+fn updater(app: &App) -> ApiResult<&Arc<Updater>> {
+    app.cfg
         .updater
         .as_ref()
-        .ok_or_else(|| not_found(NO_UPDATES))?;
-    let origin = http::header(headers, "origin");
-    let from = origin.parse::<Uri>().ok();
-    let from = from.as_ref().and_then(Uri::authority);
-    if !origin.is_empty() && !from.is_some_and(|a| a.as_str().eq_ignore_ascii_case(host(headers))) {
-        return error(
-            StatusCode::FORBIDDEN,
-            "an update is started from the app itself",
-        );
-    }
-    Ok(updater)
+        .ok_or_else(|| not_found(NO_UPDATES))
 }
 
 fn conflict(msg: String) -> ApiError {
     ApiError(StatusCode::CONFLICT, msg)
 }
 
-pub async fn start(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult {
-    answer(updater(&app, &headers)?.start().map_err(conflict)?)
+pub async fn start(State(app): State<Arc<App>>) -> ApiResult {
+    answer(updater(&app)?.start().map_err(conflict)?)
 }
 
 /// The version the last update replaced, back in place.
-pub async fn rollback(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult {
-    let updater = updater(&app, &headers)?;
+pub async fn rollback(State(app): State<Arc<App>>) -> ApiResult {
+    let updater = updater(&app)?;
     answer(block_in_place(|| updater.rollback()).map_err(conflict)?)
 }
 
-pub async fn restart(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult {
-    updater(&app, &headers)?
-        .request_restart()
-        .map_err(conflict)?;
+pub async fn restart(State(app): State<Arc<App>>) -> ApiResult {
+    updater(&app)?.request_restart().map_err(conflict)?;
     answer(serde_json::json!({ "ok": true }))
 }
 
 /// A release brought along, for a machine without internet.
 pub async fn file(
     State(app): State<Arc<App>>,
-    headers: HeaderMap,
     form: Result<Multipart, MultipartRejection>,
 ) -> ApiResult {
-    let updater = updater(&app, &headers)?;
+    let updater = updater(&app)?;
     let form =
         form.map_err(|_| bad_request("expected the files of the release as multipart/form-data"))?;
     let up = read(form).await?;

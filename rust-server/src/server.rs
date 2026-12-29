@@ -9,7 +9,7 @@ use axum::Router;
 use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::{HeaderMap, StatusCode, Uri, header};
-use axum::middleware::{from_fn, from_fn_with_state};
+use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, delete, get, post, put};
 use axum::serve::ListenerExt;
@@ -32,7 +32,7 @@ use crate::handlers::{
 };
 use crate::history::History;
 use crate::history::persistence::{Persistence, PersistenceOptions, SETTINGS_KEY};
-use crate::http::{self, ApiResult, Caller, Params, error, host, json as answer};
+use crate::http::{self, ApiError, ApiResult, Caller, Params, error, host, json as answer};
 use crate::message::Kind;
 use crate::schema::{self, pinned};
 use crate::settings::Settings;
@@ -516,6 +516,26 @@ async fn info(State(app): State<Arc<App>>) -> ApiResult {
     answer(out)
 }
 
+/// The desktop app has no login: any page in the user's browser reaches its
+/// port. It answers only to a loopback address, which a site that points its own
+/// name there (DNS rebinding) does not ask for, and to no page but its own.
+async fn only_the_app(State(app): State<Arc<App>>, req: Request, next: Next) -> Response {
+    let headers = req.headers();
+    let host = host(headers);
+    let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+    let origin = http::header(headers, "origin");
+    let own = matches!(name, "127.0.0.1" | "localhost")
+        && (origin.is_empty() || origin == format!("http://{host}"));
+    if own || app.cfg.updater.is_none() {
+        return next.run(req).await;
+    }
+    ApiError(
+        StatusCode::FORBIDDEN,
+        "only the app itself is answered".into(),
+    )
+    .into_response()
+}
+
 /// A page of another site must not read along with the user's session.
 fn same_origin(headers: &HeaderMap) -> bool {
     let origin = http::header(headers, "origin");
@@ -751,6 +771,7 @@ pub fn router(app: Arc<App>) -> Router {
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .layer(CompressionLayer::new().compress_when(json_only))
         .layer(CatchPanicLayer::new())
+        .layer(from_fn_with_state(app.clone(), only_the_app))
         .with_state(app);
     if base.is_empty() {
         return inner;

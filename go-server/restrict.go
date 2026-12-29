@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net"
 	"net/http"
 	"regexp"
 
@@ -62,4 +63,23 @@ func restrictConnections(store *connection.Store, basePath string) func(http.Han
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// onlyTheApp guards the desktop app, which has no login: any page in the
+// user's browser reaches its port. It answers only to a loopback address,
+// which a site that points its own name there (DNS rebinding) does not ask
+// for, and to no page but its own.
+func onlyTheApp(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name, _, err := net.SplitHostPort(r.Host)
+		if err != nil {
+			name = r.Host
+		}
+		origin := r.Header.Get("Origin")
+		if name != "127.0.0.1" && name != "localhost" || origin != "" && origin != "http://"+r.Host {
+			featureError(w, http.StatusForbidden, "only the app itself is answered")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

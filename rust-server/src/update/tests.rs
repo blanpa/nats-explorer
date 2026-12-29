@@ -457,6 +457,31 @@ mod over_http {
         req.body(body.into()).unwrap()
     }
 
+    fn get(path: &str, host: &str) -> Request<Body> {
+        let req = Request::get(path).header("host", host);
+        req.body(Body::empty()).unwrap()
+    }
+
+    /// Nor to read along, by pointing a name of its own at the loopback address.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_on_loopback() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(dir.path(), None, true).await;
+        for (host, want) in [
+            ("127.0.0.1:5000", 200),
+            ("localhost:5000", 200),
+            ("evil.example:5000", 403),
+            ("127.0.0.1.evil.example:5000", 403),
+        ] {
+            let (status, _) = ask(&app, get("/api/settings", host)).await;
+            assert_eq!(status, want, "{host}");
+        }
+        let mut other_port = get("/api/settings", "127.0.0.1:5000");
+        let origin = "http://127.0.0.1:8080".parse().unwrap();
+        other_port.headers_mut().insert("origin", origin);
+        assert_eq!(ask(&app, other_port).await.0, 403);
+    }
+
     const OWN: &str = "http://127.0.0.1:5000";
     const ALL: [(&str, &str); 3] = [
         ("a (1).tar.gz", "p"),
@@ -507,7 +532,7 @@ mod over_http {
         let dir = tempfile::tempdir().unwrap();
         let app = app(dir.path(), None, false).await;
         assert_eq!(ask(&app, post("/api/update", OWN, &[])).await.0, 404);
-        let get = Request::get("/api/update").body(Body::empty()).unwrap();
+        let get = get("/api/update", "nats.example");
         let (status, body) = ask(&app, get).await;
         assert_eq!((status, &body["supported"]), (200, &json!(false)));
     }
@@ -521,8 +546,8 @@ mod over_http {
         ] {
             let dir = tempfile::tempdir().unwrap();
             let app = app(dir.path(), saved, true).await;
-            let get = Request::get("/api/history/persistence").body(Body::empty());
-            let (_, body) = ask(&app, get.unwrap()).await;
+            let get = get("/api/history/persistence", "localhost:5000");
+            let (_, body) = ask(&app, get).await;
             assert_eq!(body["enabled"], want, "{body}");
             assert_eq!(body["managed"], false);
         }
