@@ -81,6 +81,9 @@ pub fn redact_url(raw: &str) -> String {
         return shown.trim_start_matches("nats://").into();
     }
     match url::Url::parse(raw) {
+        // An @ behind the host: the password has a slash in it, or the like,
+        // and what was parsed is not what was meant.
+        Ok(u) if u[url::Position::AfterPort..].contains('@') => scrub(raw, &[raw.to_string()]),
         Ok(mut u) if u.password().is_some() => {
             let _ = u.set_password(Some("xxxxx"));
             u.to_string()
@@ -185,6 +188,15 @@ mod tests {
             scrub("cannot dial u:geheim@h", &servers),
             "cannot dial u:xxxxx@h"
         );
+        for odd in [
+            "nats://u:p@ss/word@h",
+            "nats://u:one@h;nats://v:word@i",
+            "u:p?a@word@h",
+            "nats://u:p#word@h",
+        ] {
+            let got = redact_url(odd);
+            assert!(!got.contains("word") && !got.contains("one"), "{got}");
+        }
         // Neither the order nor a secret inside of another one or of its
         // replacement changes the outcome.
         let mut many: Vec<_> = ["u:x@a", "u:xy@b", "u:xyz@c"].map(String::from).into();

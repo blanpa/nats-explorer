@@ -83,10 +83,11 @@ func withoutURLSecrets(raw json.RawMessage) (json.RawMessage, error) {
 		})
 		scrub := connection.Scrubber(urls)
 		eachText(c, func(key, text string) string {
+			text = scrub.Replace(text)
 			if isURL(key, text) {
 				text = connection.RedactURLs([]string{text})[0]
 			}
-			return scrub.Replace(text)
+			return text
 		})
 	}
 	return json.Marshal(all)

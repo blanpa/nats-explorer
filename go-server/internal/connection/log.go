@@ -353,7 +353,9 @@ func redactURL(raw string) string {
 		return strings.TrimPrefix(redactURL("nats://"+raw), "nats://")
 	}
 	u, err := url.Parse(raw)
-	if err != nil {
+	// An @ behind the host: the password has a slash in it, or the like, and
+	// what was parsed is not what was meant.
+	if err != nil || strings.Contains(u.Path+u.RawQuery+u.Fragment+u.Opaque, "@") {
 		return Scrub(raw, []string{raw})
 	}
 	if _, has := u.User.Password(); has {

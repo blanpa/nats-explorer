@@ -61,10 +61,10 @@ fn redact_urls(saved: &mut Value) {
         });
         let scrub = scrubber(&urls);
         each_text(c, |key, text| {
+            *text = scrub(text);
             if is_url(key, text) {
                 *text = redact_url(text);
             }
-            *text = scrub(text);
         });
     }
 }
