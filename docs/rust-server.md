@@ -45,7 +45,7 @@ As a server, Go is the one that comes ready-made.
 | Linux x64 | `nats-explorer-rust-desktop-<version>-linux-x64.AppImage`, `.deb` or `.tar.gz` |
 
 They are on the [Releases page](https://github.com/blanpa/nats-explorer/releases)
-from the first release after 0.7.1. What the [installation guide]({{ site.baseurl }}{% link installation.md %}#desktop-app)
+from 0.8.0 on. What the [installation guide]({{ site.baseurl }}{% link installation.md %}#desktop-app)
 says about unsigned installers, the data directory and updates holds here too.
 
 The app is called *NATS Explorer Rust* and can be installed next to the one in

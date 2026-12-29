@@ -4,6 +4,14 @@ All notable changes to NATS Explorer. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-29
+
+A security release, and the application a second time in Rust. Update
+servers with `STORAGE_DIR` and accounts soon: every signed-in user could
+read the session keys of the others, and with them become admin. The entry
+below says what to do after the update. The desktop app could be read by a
+website that points its own name at the local address.
+
 ### Added
 - **The version in Rust.** `rust-server/` is the whole application a second time: the server on async-nats, the official Rust client, and the desktop app for Windows, macOS and Linux on Tauri, with in-app updates. It has the same UI and API and reads the same settings, environment variables and history database, so either can take over from the other. The desktop app is part of the releases as `nats-explorer-rust-desktop-*` and installs next to the one in Go; the server is built from source. `rust-server/PORTING.md` lists the differences.
 - **`BIND_ADDR`.** Both servers can listen on one address only: `BIND_ADDR=127.0.0.1` keeps a server without a login to its own machine.
@@ -348,6 +356,7 @@ The first release that ships as an installable desktop application. Everything b
 
 Initial web UI: subject tree, message detail, JetStream, Key-Value, Object Store, services, monitoring, multi-connection, Docker and cross-compiled server binaries.
 
+[0.8.0]: https://github.com/blanpa/nats-explorer/releases/tag/v0.8.0
 [0.7.1]: https://github.com/blanpa/nats-explorer/releases/tag/v0.7.1
 [0.7.0]: https://github.com/blanpa/nats-explorer/releases/tag/v0.7.0
 [0.6.1]: https://github.com/blanpa/nats-explorer/releases/tag/v0.6.1
