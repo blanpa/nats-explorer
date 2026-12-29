@@ -16,6 +16,7 @@ use axum::serve::ListenerExt;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tokio::net::TcpListener;
 use tower::ServiceExt;
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::compression::CompressionLayer;
@@ -37,6 +38,7 @@ use crate::schema::{self, pinned};
 use crate::settings::Settings;
 use crate::subscription::{Event, Manager, View};
 use crate::ui::{self, Ui};
+use crate::update::api as update;
 use crate::ws::{Allow, Client, Hub, MAX_MESSAGE};
 use crate::{audit, autoconnect, contexts, filter, godur, metrics, version};
 
@@ -453,7 +455,7 @@ fn open_database(
         path: h.path.clone(),
         retention: h.retention,
         managed: h.managed,
-        enabled: h.managed,
+        enabled: h.on,
         full_text: h.full_text,
         filter: h.filter.clone(),
         queue_bytes: h.queue_bytes,
@@ -492,7 +494,7 @@ fn open_database(
 async fn info(State(app): State<Arc<App>>) -> ApiResult {
     let db = app.history.db();
     let mut out = json!({
-        "mode": "server",
+        "mode": if app.cfg.updater.is_some() { "desktop" } else { "server" },
         "storage": "browser",
         "version": version::VERSION,
         "commit": version::commit(),
@@ -502,7 +504,8 @@ async fn info(State(app): State<Arc<App>>) -> ApiResult {
     if let Some(db) = db {
         out["historyRetention"] = godur::format(db.retention()).into();
     }
-    if let Some(d) = version::deployment() {
+    // The desktop app is no server, wherever it runs.
+    if let Some(d) = version::deployment().filter(|_| app.cfg.updater.is_none()) {
         out["deployment"] = d.into();
     }
     if let Some(s) = &app.settings {
@@ -554,16 +557,6 @@ async fn websocket(
             };
             app.hub.serve(socket, binary, allow, hello).await;
         })
-}
-
-const NO_UPDATES: &str = "a server is updated by whoever runs it";
-
-async fn update_state() -> ApiResult {
-    answer(json!({ "supported": false, "reason": NO_UPDATES, "state": "idle" }))
-}
-
-async fn update_refused() -> ApiResult {
-    error(StatusCode::NOT_FOUND, NO_UPDATES)
 }
 
 async fn no_route() -> ApiResult {
@@ -715,8 +708,13 @@ fn api(app: &Arc<App>) -> Router<Arc<App>> {
             "/alerts/maintenance",
             get(alerts::api::maintenance).put(alerts::api::put_maintenance),
         )
-        .route("/update", get(update_state).post(update_refused))
-        .route("/update/{a}", post(update_refused));
+        .route("/update", get(update::status).post(update::start))
+        .route(
+            "/update/file",
+            post(update::file).layer(DefaultBodyLimit::max(update::MAX_UPLOAD)),
+        )
+        .route("/update/rollback", post(update::rollback))
+        .route("/update/restart", post(update::restart));
     // The last layer runs first: who it is, what they may see, then the
     // audit, which also hears of a write the role check refuses.
     streams
@@ -783,10 +781,10 @@ pub async fn serve(
 ) -> Result<(), String> {
     let port = app.cfg.port;
     // Both protocols where the system has both.
-    let listener = match tokio::net::TcpListener::bind(("::", port)).await {
+    let listener = match TcpListener::bind(("::", port)).await {
         Ok(l) => Ok(l),
         Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => Err(e),
-        Err(_) => tokio::net::TcpListener::bind(("0.0.0.0", port)).await,
+        Err(_) => TcpListener::bind(("0.0.0.0", port)).await,
     };
     let listener = listener.map_err(|e| format!("port {port}: {e}"))?;
     if !app.cfg.base_path.is_empty() {
@@ -794,6 +792,15 @@ pub async fn serve(
     }
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     crate::log!("NATS Explorer running on http://localhost:{}", addr.port());
+    serve_on(app, listener, stop).await
+}
+
+/// `serve` on a socket that is already open.
+pub async fn serve_on(
+    app: Arc<App>,
+    listener: TcpListener,
+    stop: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), String> {
     let (tx, stopped) = tokio::sync::oneshot::channel();
     let service = router(app.clone()).into_make_service_with_connect_info::<SocketAddr>();
     // Small frames go out at once instead of waiting for more.

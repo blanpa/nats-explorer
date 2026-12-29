@@ -12,6 +12,7 @@ use crate::history::persistence::{
     DEFAULT_RETENTION, MAX_QUEUE_BYTES, MIN_MAX_BYTES, MIN_QUEUE_BYTES,
 };
 use crate::settings::{Settings, secret_store};
+use crate::update::Updater;
 use crate::{filter, godur};
 
 #[derive(Default)]
@@ -29,6 +30,11 @@ pub struct Config {
     pub source_url: String,
     pub history_bytes: usize,
     pub history: HistoryDb,
+    /// Replaces the desktop app with the newest release; none for a server.
+    pub updater: Option<Arc<Updater>>,
+    /// Saved connections to open at start besides the flagged ones: those the
+    /// desktop app had open when it restarted for an update.
+    pub reopen: Vec<String>,
 }
 
 /// The database behind the history.
@@ -38,6 +44,8 @@ pub struct HistoryDb {
     pub path: String,
     /// HISTORY_DB chose the path, so the UI only reports it.
     pub managed: bool,
+    /// Whether it records until someone chooses in the UI.
+    pub on: bool,
     pub retention: Duration,
     pub full_text: bool,
     pub filter: String,
@@ -143,6 +151,7 @@ impl Config {
                 _ => var("HISTORY_DB"),
             },
             managed,
+            on: managed,
             retention,
             full_text: var("HISTORY_FTS") != "0",
             filter,
@@ -174,6 +183,8 @@ impl Config {
             source_url: var("SOURCE_URL"),
             history_bytes: mb.map_or(DEFAULT_MAX_BYTES, |n| n.saturating_mul(1 << 20)),
             history,
+            updater: None,
+            reopen: Vec::new(),
         })
     }
 }

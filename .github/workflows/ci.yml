@@ -68,6 +68,28 @@ jobs:
           name: server-binary-rust
           path: dist/nats-explorer
 
+  # The desktop app of the Rust server: it needs WebKitGTK and the built UI.
+  rust-desktop:
+    needs: client
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: client-dist
+          path: client/dist
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev xvfb >/dev/null
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            rust-server/target
+          key: rust-desktop-${{ runner.os }}-${{ hashFiles('rust-server/Cargo.lock') }}
+      - run: cd rust-server && cargo clippy --locked --features desktop --all-targets -- -D warnings
+      - run: cd rust-server && cargo build --locked --features desktop
+      - run: scripts/smoke-desktop.sh rust-server/target/debug/nats-explorer
+
   helm:
     runs-on: ubuntu-latest
     steps:

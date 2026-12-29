@@ -12,7 +12,7 @@ nav_order: 6
 
 - **Go** 1.26+
 - **Bun** 1.2+ (package manager and script runner; the tools run on Bun, Node.js is not required)
-- **Rust** 1.91+ and a C compiler, only for `rust-server/`
+- **Rust** 1.91+ and a C compiler, only for `rust-server/`; its desktop app needs the same two packages on Linux, and Node for the Tauri CLI on Windows and macOS
 - **Docker** (dev NATS server, Linux desktop builder image)
 - For desktop builds: the Wails CLI (`go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0`) and, on Linux, `libgtk-3-dev libwebkit2gtk-4.1-dev`
 
@@ -42,8 +42,9 @@ Connect to `nats://localhost:4230` in the connection dialog.
 | `cd rust-server && cargo run` | The Rust server on :3002 with the UI from `client/dist` (build the client first), in place of the Go backend |
 | `bun run test:e2e` | Playwright suite, one file per module in `e2e/` with shared helpers in `support.ts` against `http://localhost:3002` (`NE_URL`, `NATS_URL`, `PW_CHROME`) |
 | `scripts/build-desktop.sh` with `linux`, `windows` or `macos` | Desktop packages for one platform (`--docker` runs Linux and Windows in the builder image) |
+| `scripts/build-desktop-rust.sh` with `linux`, `windows` or `macos` | The same for the desktop app in Rust (`--docker linux` in the builder image) |
 | `scripts/smoke-desktop.sh <binary>` | Launches a desktop build headless and checks API, UI, websocket and settings persistence |
-| `scripts/test-update.sh` | The desktop app's in-app update end to end in the builder image: an old and a new Linux build with a test key, a fake GitHub, update, restart, going back, installing from files, and the releases it has to refuse |
+| `scripts/test-update.sh` with `go` or `rust` | The desktop app's in-app update end to end in the builder image: an old and a new Linux build with a test key, a fake GitHub, update, restart, going back, installing from files, and the releases it has to refuse |
 | `scripts/flatpak.sh build` | Flatpak of the working tree, built offline in Flathub's builder image (Docker) and smoke-tested in the sandbox; `scripts/flatpak.sh flathub <tag>` writes the files for the Flathub repository |
 | `scripts/build-msix.ps1` / `scripts/smoke-msix.ps1` | Microsoft Store package from the Windows build, and its install-and-launch test (Windows, elevated) |
 | `bun run --filter e2e screenshots` | Retakes the screenshots of the README and this site from a known dataset, against an explorer of its own (`NE_URL`, `NATS_URL`, `PW_CHROME`) |
@@ -65,7 +66,7 @@ nats-explorer/
       settings/               # File-backed UI settings, keyring secrets
       subscription/           # Subscriptions, forwarding budgets, subject tree feed
       ws/                     # WebSocket hub
-  rust-server/                # The same server in Rust on async-nats, same UI and API; PORTING.md maps the Go packages
+  rust-server/                # The same in Rust on async-nats and Tauri, same UI and API; PORTING.md maps the Go packages
     src/server.rs             # Router wiring; config.rs: environment
     src/auth/                 # Accounts, sessions, tokens, single sign-on, rights per connection
     src/connection/           # NATS connections, reconnect policy, SSH tunnel
@@ -112,7 +113,7 @@ A tag `vX.Y.Z` on `main` starts `.github/workflows/release.yml`: it builds the d
 Once per repository:
 
 - **Environment** `release` (*Settings → Environments*) with *Required reviewers* (the maintainers) and *Deployment branches and tags* limited to tags `v*`.
-- **Secret** `UPDATE_SIGNING_KEY` in that environment: the Ed25519 private key in PEM, whose public half is `go-server/internal/update/release-key.pem`. Kept offline as well, in a password manager; without it no release can be installed by the desktop app, and a new key reaches the installed copies only with a version that carries it, installed by hand once.
+- **Secret** `UPDATE_SIGNING_KEY` in that environment: the Ed25519 private key in PEM, whose public half is `go-server/internal/update/release-key.pem` and, for the app in Rust, the same file in `rust-server/src/update/`. Kept offline as well, in a password manager; without it no release can be installed by the desktop app, and a new key reaches the installed copies only with a version that carries it, installed by hand once.
 - **Tag ruleset** (*Settings → Rules*) for `refs/tags/v*`: creation, update and deletion restricted to the maintainers.
 
 The tools of the release are pinned so that nothing changes under the same name: actions to a commit (the comment names the version), bun and NSIS to a version, appimagetool and the AppImage runtime to a checksum in `scripts/fetch-appimagetool.sh`. A newer version is a change of those lines.

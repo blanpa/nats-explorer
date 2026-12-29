@@ -1,4 +1,5 @@
-//! Opens the saved connections marked "connect at start".
+//! Opens the saved connections marked "connect at start", and those the desktop
+//! app had open before it restarted into another version.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -46,7 +47,8 @@ pub async fn open_saved(app: Arc<App>) {
         Ok(s) => s,
         Err(e) => return crate::log!("auto-connect: saved connections unreadable: {e}"),
     };
-    for s in saved.into_iter().filter(|s| s.auto_connect) {
+    let wanted = |s: &Saved| s.auto_connect || app.cfg.reopen.contains(&s.config.id);
+    for s in saved.into_iter().filter(wanted) {
         let mut cfg = s.config;
         if cfg.subscriptions.is_empty() {
             cfg.subscriptions.push(">".into());

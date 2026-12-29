@@ -1,5 +1,11 @@
 //! NATS Explorer: the server behind the browser UI, on async-nats.
 
+// Without a console window behind the app.
+#![cfg_attr(
+    all(feature = "desktop", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 mod alerts;
 mod audit;
 mod auth;
@@ -8,6 +14,8 @@ mod cli;
 mod config;
 mod connection;
 mod contexts;
+#[cfg(feature = "desktop")]
+mod desktop;
 mod filter;
 mod godur;
 mod handlers;
@@ -16,12 +24,14 @@ mod http;
 mod logging;
 mod message;
 mod metrics;
+mod reopen;
 mod schema;
 mod server;
 mod settings;
 mod subject;
 mod subscription;
 mod ui;
+mod update;
 mod version;
 mod ws;
 
@@ -53,6 +63,8 @@ async fn stop_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+/// The server; the desktop app starts its own.
+#[cfg_attr(feature = "desktop", allow(dead_code))]
 async fn start() -> Result<(), String> {
     let app = server::App::new(config::Config::from_env()?).await?;
     server::serve(app, stop_signal()).await
@@ -65,6 +77,9 @@ async fn main() {
     let result = match args.first().map(String::as_str) {
         Some("hash-password") => cli::hash_password(&args[1..]),
         Some("run") => std::process::exit(cli::run(&args[1..]).await),
+        #[cfg(feature = "desktop")]
+        _ => tokio::task::block_in_place(desktop::run),
+        #[cfg(not(feature = "desktop"))]
         _ => start().await,
     };
     if let Err(e) = result {

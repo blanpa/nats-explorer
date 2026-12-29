@@ -13,14 +13,15 @@ pub fn commit() -> &'static str {
     COMMIT.unwrap_or("")
 }
 
+/// The version this was built as, or "" for a build that was given none.
+pub fn release() -> &'static str {
+    option_env!("NE_VERSION").unwrap_or("")
+}
+
 /// The AGPL's offer of source. A modified build points SOURCE_URL at its own
 /// repository; on GitHub the link names the commit or release that runs.
 pub fn source_url(configured: &str) -> String {
-    source_of(
-        configured,
-        commit(),
-        option_env!("NE_VERSION").unwrap_or(""),
-    )
+    source_of(configured, commit(), release())
 }
 
 fn source_of(configured: &str, commit: &str, release: &str) -> String {

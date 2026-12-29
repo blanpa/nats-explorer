@@ -20,6 +20,7 @@ pub enum Ui {
     Dir(PathBuf),
     #[cfg(feature = "embed-ui")]
     Embedded,
+    #[cfg(not(feature = "embed-ui"))]
     None,
 }
 
@@ -64,6 +65,7 @@ impl Ui {
                 .get_file("index.html")?
                 .contents_utf8()
                 .map(Into::into),
+            #[cfg(not(feature = "embed-ui"))]
             Ui::None => None,
         }
     }
@@ -82,6 +84,7 @@ impl Ui {
                 let kind = mime_guess::from_path(path).first_or_octet_stream();
                 Some(([(header::CONTENT_TYPE, kind.to_string())], file.contents()).into_response())
             }
+            #[cfg(not(feature = "embed-ui"))]
             Ui::None => None,
         }
     }

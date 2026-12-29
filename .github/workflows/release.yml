@@ -8,7 +8,7 @@ name: Release
 # What runs here ends up in the release and, through the desktop app's update
 # button, on every machine that installs it. So nothing is fetched that could
 # change under the same name: actions are pinned to a commit (the comment names
-# the version), bun, NSIS and cosign to a version, appimagetool and its runtime
+# the version), bun, Rust, the Tauri CLI, NSIS and cosign to a version, appimagetool and its runtime
 # to a checksum (scripts/fetch-appimagetool.sh).
 
 on:
@@ -23,6 +23,7 @@ permissions:
 env:
   NODE_VERSION: '22'
   WAILS_VERSION: 'v2.11.0'
+  RUST_VERSION: '1.98.0'
 
 jobs:
   # The UI is built once and reused by every packaging job.
@@ -148,6 +149,61 @@ jobs:
           name: desktop-macos
           path: dist/desktop/*
 
+  # The same app with the server in Rust, in a Tauri window. Its packages have
+  # names of their own and are updated from them.
+  desktop-rust:
+    needs: frontend
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: linux }
+          - { os: windows-latest, target: windows }
+          - { os: macos-latest, target: macos }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: client-dist
+          path: client/dist
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - name: Install build dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev dpkg-dev file xvfb
+          scripts/fetch-appimagetool.sh "$RUNNER_TEMP/appimage"
+          echo "$RUNNER_TEMP/appimage" >> "$GITHUB_PATH"
+      - name: Unit tests of the updater on this system
+        run: cd rust-server && cargo test --locked update
+      - name: Build the packages
+        run: VERSION=${{ github.ref_name }} scripts/build-desktop-rust.sh ${{ matrix.target }}
+      - name: Smoke test the built app
+        if: matrix.target != 'windows'
+        run: |
+          app=rust-server/target/release/nats-explorer
+          if [ "$RUNNER_OS" = macOS ]; then
+            app="$(find rust-server/target/universal-apple-darwin/release/bundle/macos -path '*.app/Contents/MacOS/*' -type f | head -1)"
+          fi
+          scripts/smoke-desktop.sh "$app"
+      - name: Smoke test the installer (silent install, launch, uninstall)
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: scripts/smoke-windows.ps1 -Rust
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-rust-${{ matrix.target }}
+          path: dist/desktop/*
+
   # The Flatpak the way Flathub builds it (from source, offline), then the
   # desktop smoke test inside the sandbox. Publishing happens in the Flathub
   # repository, see the flathub job.
@@ -212,7 +268,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [desktop-linux, desktop-windows, desktop-macos, flatpak, server]
+    needs: [desktop-linux, desktop-windows, desktop-macos, desktop-rust, flatpak, server]
     runs-on: ubuntu-latest
     # The signing key is a secret of this environment, not of the repository,
     # and the environment waits for a maintainer to approve the run: a pushed

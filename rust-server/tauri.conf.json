@@ -1,0 +1,21 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "NATS Explorer Rust",
+  "mainBinaryName": "nats-explorer-rust",
+  "identifier": "io.github.blanpa.nats-explorer-rust",
+  "app": {
+    "windows": [],
+    "security": { "csp": null, "capabilities": [] }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "nsis"],
+    "icon": ["../go-server/build/linux/icon-512.png", "../go-server/build/windows/icon.ico"],
+    "publisher": "NATS Explorer contributors",
+    "copyright": "Copyright 2026 blanpa. Licensed under the GNU AGPL v3.0 or later.",
+    "shortDescription": "Desktop explorer for NATS",
+    "homepage": "https://github.com/blanpa/nats-explorer",
+    "category": "DeveloperTool",
+    "windows": { "nsis": { "installMode": "currentUser" } }
+  }
+}

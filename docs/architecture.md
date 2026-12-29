@@ -6,7 +6,7 @@ nav_order: 5
 
 # Architecture
 
-NATS Explorer is a client-server application with a Go backend and React frontend, communicating via REST and WebSocket. This page describes the Go server; [a second one in Rust]({{ site.baseurl }}{% link rust-server.md %}) serves the same UI and API.
+NATS Explorer is a client-server application with a Go backend and React frontend, communicating via REST and WebSocket. This page describes the version in Go; [a second one in Rust]({{ site.baseurl }}{% link rust-server.md %}) has the same UI and API.
 
 <details open markdown="block">
   <summary class="text-delta">Contents</summary>

@@ -110,7 +110,7 @@ cd nats-explorer && ./nats-explorer
 # Windows: extract the zip and run nats-explorer.exe
 ```
 
-There is also [a server in Rust]({{ site.baseurl }}{% link rust-server.md %}) with the same UI, API and settings, to build from source.
+There is also [a version in Rust]({{ site.baseurl }}{% link rust-server.md %}) with the same UI, API and settings: as a desktop app to download, as a server to build from source.
 
 ---
 

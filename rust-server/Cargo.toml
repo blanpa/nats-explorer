@@ -16,6 +16,7 @@ base64 = "0.23.1"
 bcrypt = "0.19.3"
 bytes = "1.12.2"
 cel = "0.16.1"
+flate2 = "1"
 futures-util = "0.3.34"
 hex = "0.4.3"
 include_dir = { version = "0.7.4", optional = true }
@@ -24,6 +25,7 @@ keyring = { version = "3", default-features = false, features = ["apple-native",
 lettre = { version = "0.11.27", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "ring", "rustls-native-certs"] }
 mime_guess = "2.0.5"
 nkeys = "0.6.0"
+open = { version = "5", optional = true }
 parking_lot = "0.12.5"
 percent-encoding = "2.3.2"
 rand = "0.10.5"
@@ -39,6 +41,8 @@ serde = { version = "1.0.230", features = ["derive", "rc"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
 subtle = "2.6.1"
+tar = "0.4"
+tauri = { version = "2.12", optional = true }
 tempfile = "3.27.0"
 time = { version = "0.3.55", features = ["formatting", "parsing", "local-offset"] }
 tokio = { version = "1.55.1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "fs", "process"] }
@@ -52,3 +56,14 @@ zip = { version = "9.7.3", default-features = false, features = ["deflate"] }
 [features]
 # Carries the UI (client/dist) inside the binary.
 embed-ui = ["dep:include_dir"]
+# The desktop app: the same server on a loopback port, in a window of its own.
+desktop = ["embed-ui", "dep:tauri", "dep:tauri-build", "dep:open"]
+
+[target."cfg(windows)".dependencies]
+winreg = "0.56"
+
+[build-dependencies]
+tauri-build = { version = "2.7", optional = true }
+
+[profile.release]
+strip = true

@@ -1,9 +1,16 @@
 # Installs the NSIS setup silently, launches the installed app, checks that its
 # embedded API answers, then uninstalls silently. Run on the Windows runner.
+# The app in Go by default; -Rust for the one in Rust.
+param([switch]$Rust)
 $ErrorActionPreference = 'Stop'
-$setup = Get-ChildItem dist/desktop -Filter '*-setup.exe' | Select-Object -First 1
+if ($Rust) {
+  $product = 'NATS Explorer Rust'; $listed = $product; $filter = 'nats-explorer-rust-*-setup.exe'
+} else {
+  $product = 'NATS Explorer'; $listed = 'NATS ExplorerNATS Explorer'; $filter = 'nats-explorer-desktop-*-setup.exe'
+}
+$setup = Get-ChildItem dist/desktop -Filter $filter | Select-Object -First 1
 if (-not $setup) { throw 'no installer found in dist/desktop' }
-$target = Join-Path $env:LOCALAPPDATA 'Programs\NATS Explorer'
+$target = Join-Path $env:LOCALAPPDATA "Programs\$product"
 Write-Host "Installing $($setup.FullName) to $target"
 # NSIS: /D= must be the last argument and must not be quoted, so pass one raw string.
 $p = Start-Process -FilePath $setup.FullName -ArgumentList "/S /D=$target" -Wait -PassThru
@@ -17,7 +24,7 @@ $exe = $exeItem.FullName
 $uninst = Get-ChildItem $target -Filter 'uninstall*.exe' | Select-Object -First 1
 if (-not $uninst) { throw 'uninstaller missing' }
 # A per-user install registers under HKCU; HKLM is not writable without elevation.
-$uninstKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\NATS ExplorerNATS Explorer'
+$uninstKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\$listed"
 if (-not (Test-Path $uninstKey)) { throw "not listed under installed apps: $uninstKey missing" }
 Write-Host "Registered as $((Get-ItemProperty $uninstKey).DisplayName) $((Get-ItemProperty $uninstKey).DisplayVersion)"
 Write-Host 'Launching installed app'

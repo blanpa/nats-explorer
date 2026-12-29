@@ -146,9 +146,9 @@ cd rust-server && cargo test          # Rust unit tests, for changes to the Rust
 bun run test:e2e                      # Playwright, against a running explorer
 ```
 
-### The server in Rust
+### The version in Rust
 
-`rust-server/` is a second implementation of the server on `async-nats`, the official Rust client. It serves the same UI and API and reads the same settings and history database. The releases, the container image and the desktop app are built from the Go server.
+`rust-server/` is the whole application a second time, on `async-nats`, the official Rust client, and Tauri for the desktop app. It has the same UI and API and reads the same settings and history database. Releases carry its desktop app as `nats-explorer-rust-desktop-*`; the server binaries and the container image are the ones in Go.
 
 ```bash
 bun install && bun run --filter shared build && bun run --filter client build

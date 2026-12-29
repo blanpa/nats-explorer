@@ -8,16 +8,25 @@
 # refused, with the installation untouched. The repository's release key is
 # replaced in the container's copy only; nothing is signed with the real one.
 #
-#   scripts/test-update.sh     (needs Docker and client/dist)
+#   scripts/test-update.sh [go|rust]     (needs Docker and client/dist)
 #
-# Windows and macOS replace themselves differently (internal/update/put.go);
-# those paths are covered by the Go tests, not here.
+# Windows and macOS replace themselves differently (put.go, put.rs);
+# those paths are covered by the unit tests, not here.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OLD=1.0.0
 NEW=1.0.1
 
-if [ "${1:-}" != --inside ]; then
+INSIDE=
+[ "${1:-}" = --inside ] && INSIDE=1 && shift
+VARIANT="${1:-go}"
+case "$VARIANT" in
+  go) BIN=nats-explorer ASSET=nats-explorer-desktop BUILD=build-desktop.sh ;;
+  rust) BIN=nats-explorer-rust ASSET=nats-explorer-rust-desktop BUILD=build-desktop-rust.sh ;;
+  *) echo "usage: $0 [go|rust]" >&2; exit 2 ;;
+esac
+
+if [ -z "$INSIDE" ]; then
   set -e
   [ -d "$ROOT/client/dist" ] || { echo "client/dist missing: run bun run --filter client build first" >&2; exit 1; }
   docker build -q -t nats-explorer-desktop-builder -f "$ROOT/scripts/desktop-builder.Dockerfile" "$ROOT/scripts" >/dev/null
@@ -33,7 +42,7 @@ if [ "${1:-}" != --inside ]; then
     docker run -i --rm --network "$NET" \
       --add-host api.github.com:127.0.0.1 --add-host github.com:127.0.0.1 \
       nats-explorer-desktop-builder \
-      bash -c 'mkdir -p /src && tar -xf - -C /src && cd /src && scripts/test-update.sh --inside'
+      bash -c 'mkdir -p /src && tar -xf - -C /src && cd /src && scripts/test-update.sh --inside "$0"' "$VARIANT"
   exit $?
 fi
 
@@ -58,11 +67,12 @@ step "a test release key in place of the real one"
 cp go-server/internal/update/release-key.pem $W/real-release-key.pem
 openssl genpkey -algorithm ed25519 -out $W/test-key.pem
 openssl pkey -in $W/test-key.pem -pubout -out go-server/internal/update/release-key.pem
+cp go-server/internal/update/release-key.pem rust-server/src/update/release-key.pem
 openssl genpkey -algorithm ed25519 -out $W/other-key.pem
 
 step "build $OLD and $NEW"
 for v in $OLD $NEW; do
-  VERSION=$v scripts/build-desktop.sh linux >$W/build-$v.log 2>&1 || { tail -30 $W/build-$v.log; exit 1; }
+  VERSION=$v scripts/$BUILD linux >$W/build-$v.log 2>&1 || { tail -30 $W/build-$v.log; exit 1; }
 done
 ls dist/desktop
 
@@ -95,7 +105,7 @@ mkrel tamperedsums $NEW $W/test-key.pem
 sed -i -E "/$NEW-linux-x64.tar.gz/ { s/^0/X/; s/^[^X]/0/; s/^X/1/ }" $W/rel/tamperedsums/SHA256SUMS.txt
 check "the edited checksums differ from the signed ones" bash -c "! cmp -s $W/rel/good/SHA256SUMS.txt $W/rel/tamperedsums/SHA256SUMS.txt"
 mkrel tamperedasset $NEW $W/test-key.pem
-cp dist/desktop/nats-explorer-desktop-$OLD-linux-x64.tar.gz $W/rel/tamperedasset/nats-explorer-desktop-$NEW-linux-x64.tar.gz
+cp dist/desktop/$ASSET-$OLD-linux-x64.tar.gz $W/rel/tamperedasset/$ASSET-$NEW-linux-x64.tar.gz
 mkrel same $OLD $W/test-key.pem
 
 step "fake GitHub over HTTPS, trusted through a test CA"
@@ -136,7 +146,7 @@ find_app() {
 app_pid() {
   for p in /proc/[0-9]*; do
     e=$(readlink "$p/exe" 2>/dev/null) || continue
-    case "$e" in */nats-explorer | *"/nats-explorer (deleted)") echo "${p#/proc/}" ;; esac
+    case "$e" in */$BIN | *"/$BIN (deleted)") echo "${p#/proc/}" ;; esac
   done | sort -n | tail -1
 }
 kill_apps() {
@@ -184,12 +194,12 @@ try_release() {
 step "tarball: $OLD unpacked to /opt/ne-tar, a saved NATS connection open"
 INST=/opt/ne-tar
 mkdir -p $INST $W/new
-tar -xzf dist/desktop/nats-explorer-desktop-$OLD-linux-x64.tar.gz -C $INST
-tar -xzf dist/desktop/nats-explorer-desktop-$NEW-linux-x64.tar.gz -C $W/new
-OLD_SUM=$(sum $INST/nats-explorer)
-NEW_SUM=$(sum $W/new/nats-explorer)
+tar -xzf dist/desktop/$ASSET-$OLD-linux-x64.tar.gz -C $INST
+tar -xzf dist/desktop/$ASSET-$NEW-linux-x64.tar.gz -C $W/new
+OLD_SUM=$(sum $INST/$BIN)
+NEW_SUM=$(sum $W/new/$BIN)
 rm -rf ~/.config/nats-explorer
-start_app $INST/nats-explorer
+start_app $INST/$BIN
 check "$OLD runs" [ "$(version)" = $OLD ]
 st=$(api /update)
 check "the update is offered for the tarball" grep -q '"supported":true,"kind":"tarball"' <<<"$st"
@@ -211,15 +221,15 @@ s=$(try_release tamperedsums)
 check "checksums edited after signing: $(field error <<<"$s")" grep -q "carry the release key" <<<"$s"
 s=$(try_release tamperedasset)
 check "a swapped package: $(field error <<<"$s")" grep -q "checksum is" <<<"$s"
-check "the installation is untouched" [ "$(sum $INST/nats-explorer)" = "$OLD_SUM" ]
-check "and nothing is left next to it" [ "$(ls -A $INST)" = nats-explorer ]
+check "the installation is untouched" [ "$(sum $INST/$BIN)" = "$OLD_SUM" ]
+check "and nothing is left next to it" [ "$(ls -A $INST)" = $BIN ]
 
 step "update $OLD -> $NEW"
 s=$(try_release good)
 check "$NEW downloaded, checked and in place" grep -q "\"state\":\"ready\",\"version\":\"$NEW\"" <<<"$s"
-check "the binary is $NEW's" [ "$(sum $INST/nats-explorer)" = "$NEW_SUM" ]
-check "$OLD is kept as .nats-explorer.previous" [ "$(sum $INST/.nats-explorer.previous)" = "$OLD_SUM" ]
-check "and noted as $OLD" [ "$(cat $INST/.nats-explorer.previous.version)" = $OLD ]
+check "the binary is $NEW's" [ "$(sum $INST/$BIN)" = "$NEW_SUM" ]
+check "$OLD is kept as .$BIN.previous" [ "$(sum $INST/.$BIN.previous)" = "$OLD_SUM" ]
+check "and noted as $OLD" [ "$(cat $INST/.$BIN.previous.version)" = $OLD ]
 check "$OLD runs on until the restart" [ "$(version)" = $OLD ]
 
 step "restart"
@@ -233,14 +243,14 @@ check "going back to $OLD is offered" grep -q "\"previous\":\"$OLD\"" <<<"$(api 
 step "back to $OLD"
 s=$(api /update/rollback -X POST)
 check "$OLD is in place again" grep -q "\"state\":\"ready\",\"version\":\"$OLD\"" <<<"$s"
-check "the binary is $OLD's" [ "$(sum $INST/nats-explorer)" = "$OLD_SUM" ]
+check "the binary is $OLD's" [ "$(sum $INST/$BIN)" = "$OLD_SUM" ]
 restart
 check "$OLD runs" [ "$(version)" = $OLD ]
 check "the connection opened again" wait_connected
 check "going forward to $NEW is offered" grep -q "\"previous\":\"$NEW\"" <<<"$(api /update)"
 
 step "without internet: the release from files, the package renamed on the way"
-cp $W/rel/good/nats-explorer-desktop-$NEW-linux-x64.tar.gz $W/from-stick.tar.gz
+cp $W/rel/good/$ASSET-$NEW-linux-x64.tar.gz $W/from-stick.tar.gz
 upload() {
   curl -s -o $W/upload.json -w '%{http_code}' -X POST "http://127.0.0.1:$PORT/api/update/file" \
     -F "files=@$1" -F "files=@$2/SHA256SUMS.txt" -F "files=@$2/SHA256SUMS.txt.sig"
@@ -251,7 +261,7 @@ code=$(upload $W/from-stick.tar.gz $W/rel/good)
 check "the signed release is taken ($code)" grep -q "\"state\":\"ready\",\"version\":\"$NEW\"" $W/upload.json
 restart
 check "$NEW runs" [ "$(version)" = $NEW ]
-code=$(upload $W/rel/same/nats-explorer-desktop-$OLD-linux-x64.tar.gz $W/rel/same)
+code=$(upload $W/rel/same/$ASSET-$OLD-linux-x64.tar.gz $W/rel/same)
 check "an older signed release is refused ($code: $(field error <$W/upload.json))" [ "$code" = 422 ]
 kill_apps
 
@@ -259,14 +269,14 @@ step "AppImage: $OLD -> $NEW"
 export APPIMAGE_EXTRACT_AND_RUN=1
 AI=/opt/ne-appimage/NATS-Explorer.AppImage
 mkdir -p /opt/ne-appimage
-cp dist/desktop/nats-explorer-desktop-$OLD-linux-x64.AppImage $AI
+cp dist/desktop/$ASSET-$OLD-linux-x64.AppImage $AI
 rm -rf ~/.config/nats-explorer
 start_app $AI
 check "$OLD runs" [ "$(version)" = $OLD ]
 check "the update is offered for the AppImage" grep -q '"kind":"appimage"' <<<"$(api /update)"
 s=$(try_release good)
 check "$NEW is in place" grep -q "\"state\":\"ready\",\"version\":\"$NEW\"" <<<"$s"
-check "the AppImage is $NEW's" [ "$(sum $AI)" = "$(sum dist/desktop/nats-explorer-desktop-$NEW-linux-x64.AppImage)" ]
+check "the AppImage is $NEW's" [ "$(sum $AI)" = "$(sum dist/desktop/$ASSET-$NEW-linux-x64.AppImage)" ]
 check "and executable" test -x $AI
 restart
 check "$NEW runs" [ "$(version)" = $NEW ]
@@ -274,8 +284,8 @@ kill_apps
 unset APPIMAGE_EXTRACT_AND_RUN
 
 step ".deb: left to the package manager"
-dpkg -i dist/desktop/nats-explorer-desktop-$OLD-linux-x64.deb >/dev/null 2>&1
-start_app /usr/bin/nats-explorer
+dpkg -i dist/desktop/$ASSET-$OLD-linux-x64.deb >/dev/null 2>&1
+start_app /usr/bin/$BIN
 st=$(api /update)
 check "no update offered: $(field reason <<<"$st")" grep -q 'package manager' <<<"$st"
 kill_apps

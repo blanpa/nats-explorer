@@ -1,4 +1,4 @@
-# The Rust server
+# The version in Rust
 
 A port of `go-server/` onto [async-nats](https://github.com/nats-io/nats.rs), the official Rust client. It serves the same React UI (`client/dist`, unchanged) over the same REST and WebSocket API, reads the same environment variables, and uses the same `settings.json`, `secrets.json` and SQLite history: a data directory can move between the two servers in either direction.
 
@@ -10,7 +10,9 @@ cargo build --release --features embed-ui    # one binary with the UI inside
 docker build -f rust-server/Dockerfile .     # from the repository root
 ```
 
-**Not ported:** the desktop app (Wails), its updater (`/api/update`), the `distribution` field of the store packages, and the `PPROF` listener. Releases are still built from `go-server/`.
+The desktop app is the same server behind the feature `desktop`, in a Tauri window: `scripts/build-desktop-rust.sh`.
+
+**Not ported:** the store packages (Flatpak, MSIX, winget) with the `distribution` field that names them, and the `PPROF` listener. Server binaries and the container image of a release are built from `go-server/`.
 
 ## Where things are
 
@@ -19,7 +21,9 @@ docker build -f rust-server/Dockerfile .     # from the repository root
 | `main.go`, environment | `main.rs`, `config.rs` |
 | `server.go`, `features.go`, `restrict.go` | `server.rs`, `http.rs`, `auth/mod.rs` |
 | `run_cli.go`, `hash-password` | `cli.rs` |
-| `autoconnect.go`, `reopen.go` | `autoconnect.rs` |
+| `autoconnect.go`, `reopen.go` | `autoconnect.rs`, `reopen.rs` |
+| `desktop.go` (Wails) | `desktop.rs` (Tauri), `tauri.conf.json` |
+| `feature_update.go`, `internal/update` | `update/` |
 | `ui_embed.go`, `ui_noembed.go`, `version.go`, `metrics.go` | `ui.rs`, `version.rs`, `metrics.rs` |
 | `feature_alerts.go`, `internal/alerts` | `alerts/` |
 | `feature_audit.go` / `feature_contexts.go` / `feature_bundle.go` | `audit.rs` / `contexts.rs` / `handlers/bundle.rs` |
@@ -44,6 +48,7 @@ JetStream configurations are read and written as raw JSON through the API (`hand
 - **An empty `AUTH_USERS` file** stops the start instead of leaving the server open.
 - **A login in the server URL** (`nats://user:pass@host`, `nats://token@host`) is taken from the first URL that has one, for all servers of the connection; the Go client keeps one per server.
 - **The SMTP password** is only sent over TLS or to localhost.
+- **The desktop app** has names of its own (`nats-explorer-rust`, "NATS Explorer Rust"), so it can be installed next to the one in Go and is only updated with its own packages. The data directory is the same. Links open in the system browser through the window itself, not through `window.runtime` of Wails.
 - **Header names and values** are checked before publishing.
 - **A KV key with a slash** can be opened; the Go router hands it on still escaped and answers "invalid key".
 - **A push consumer** can be read by name, and a page past the end of a stream is empty instead of an error 500.
@@ -69,10 +74,12 @@ Behavior of the Go connection, writer-queue and hub tests that reach into Go int
 
 Run on 2026-12-28 and 29, Linux, Rust 1.98, nats-server 2.14 (embedded) and 2.15 (Docker):
 
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean. `cargo test`: 110 passed.
-- The Go HTTP suite against this binary: 60 of 63 pass. The other three test the desktop app: two its updater, one its default of keeping the history on disk. For the harness, three URLs with a raw `>` were escaped (the Rust HTTP parser refuses it, browsers escape it), one test expects `mode` "server", and the settings are read back from the file.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean. `cargo test`: 126 passed.
+- The Go HTTP suite against this binary: 60 of 63 pass. The other three start the desktop app's mode, which the harness cannot; unit tests cover the same. For the harness, three URLs with a raw `>` were escaped (the Rust HTTP parser refuses it, browsers escape it), one test expects `mode` "server", and the settings are read back from the file.
 - 8 further end-to-end tests for the connections listed above, `run` and accounts narrowed to some connections: pass.
 - 228 requests sent to both servers and compared: what differs is listed above, besides times and counters.
 - Playwright against the Docker image: 14 passed, 1 skipped, 1 failed. "dragging across a chart" fails the same way against the Go server on that machine.
 - A history database written by one server gives the same answers in the other.
-- 300,000 messages over 2,000 subjects in about 2 s: both servers received all of them, with 116 to 206 MB of memory. The Rust server used 1.6 to 1.9 s of CPU time, the Go server 0.7 to 1.2 s.
+- The updater's Go tests were translated (`update/tests.rs`). `scripts/test-update.sh rust` updates real Linux packages end to end: 41 checks pass, as they do for the app in Go.
+- The desktop app was operated in a virtual display on Linux: live data, links into the system browser, downloads, the file dialog.
+- Benchmark against the Go server: [docs/rust-server.md](../docs/rust-server.md#benchmark).
