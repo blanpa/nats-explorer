@@ -126,10 +126,7 @@ func OpenDB(path string, retention time.Duration) (*DB, error) {
 		);
 		CREATE INDEX IF NOT EXISTS messages_subject_ts ON messages (conn, subject, ts);
 		CREATE INDEX IF NOT EXISTS messages_ts ON messages (ts);
-		CREATE TABLE IF NOT EXISTS connections (
-			conn TEXT PRIMARY KEY,
-			name TEXT NOT NULL
-		) WITHOUT ROWID;`); err != nil {
+		` + ownerSchema); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -725,6 +722,8 @@ type Tee struct {
 	// show what actually arrives, whatever is kept on disk.
 	persist atomic.Pointer[filter.Program]
 
+	// file is where the database is, also while it is switched off.
+	file    string
 	ownerMu sync.Mutex
 	owners  map[string]string
 }

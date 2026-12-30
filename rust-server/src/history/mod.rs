@@ -8,7 +8,8 @@ pub mod persistence;
 
 use std::cmp::Ordering as Cmp;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use serde::Serialize;
@@ -218,6 +219,8 @@ pub struct History {
     /// The names of the connections opened since the start; see `owner`.
     owners: Mutex<HashMap<String, String>>,
     claiming: Mutex<()>,
+    /// Where the database is, also while it is switched off.
+    file: OnceLock<PathBuf>,
 }
 
 impl History {
@@ -244,6 +247,7 @@ impl History {
             persist: RwLock::new(None),
             owners: Default::default(),
             claiming: Mutex::new(()),
+            file: OnceLock::new(),
         }
     }
 

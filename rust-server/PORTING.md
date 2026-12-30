@@ -75,7 +75,7 @@ Behavior of the Go connection, writer-queue and hub tests that reach into Go int
 Run on 2026-12-28 and 29, Linux, Rust 1.98, nats-server 2.14 (embedded) and 2.15 (Docker):
 
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`: clean. `cargo test`: 128 passed.
-- The Go HTTP suite against this binary: 62 of 66 pass. The other four start the desktop app's mode, which the harness cannot; unit tests cover the same. For the harness, three URLs with a raw `>` were escaped (the Rust HTTP parser refuses it, browsers escape it), one test expects `mode` "server", and the settings are read back from the file.
+- The Go HTTP suite against this binary: 63 of 67 pass. The other four start the desktop app's mode, which the harness cannot; unit tests cover the same. For the harness, three URLs with a raw `>` were escaped (the Rust HTTP parser refuses it, browsers escape it), one test expects `mode` "server", and the settings are read back from the file.
 - 9 further end-to-end tests for the connections listed above, `run` and accounts narrowed to some connections: pass.
 - 228 requests sent to both servers and compared: what differs is listed above, besides times and counters.
 - Playwright against the Docker image: 14 passed, 1 skipped, 1 failed. "dragging across a chart" fails the same way against the Go server on that machine.

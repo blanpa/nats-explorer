@@ -177,6 +177,7 @@ func NewPersistence(tee *Tee, o PersistenceOptions) (*Persistence, error) {
 	if !validMaxBytes(o.MaxBytes) {
 		o.MaxBytes = 0
 	}
+	tee.file = o.Path
 	p := &Persistence{tee: tee, path: o.Path, managed: o.Managed, retention: o.Retention,
 		fullText: o.FullText, filterExpr: o.Filter, queueBytes: o.QueueBytes, maxBytes: o.MaxBytes, save: o.Save}
 	if err := p.applyFilter(o.Filter); err != nil {

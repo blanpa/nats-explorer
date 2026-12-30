@@ -139,6 +139,28 @@ fn open(path: &Path) -> rusqlite::Result<Connection> {
     Ok(c)
 }
 
+const OWNER_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS connections (
+    conn TEXT PRIMARY KEY,
+    name TEXT NOT NULL
+) WITHOUT ROWID";
+
+fn owner(c: &Connection, conn: &str) -> rusqlite::Result<Owner> {
+    let name = "SELECT name FROM connections WHERE conn = ?";
+    if let Some(name) = c.query_row(name, [conn], |r| r.get(0)).optional()? {
+        return Ok(Owner::Name(name));
+    }
+    let recorded = "SELECT EXISTS (SELECT 1 FROM messages WHERE conn = ?)";
+    let any = c.query_row(recorded, [conn], |r| r.get(0))?;
+    Ok(if any { Owner::Unnamed } else { Owner::Nobody })
+}
+
+/// Asks a database that is switched off.
+pub fn owner_in_file(path: &Path, conn: &str) -> rusqlite::Result<Owner> {
+    let c = open(path)?;
+    c.execute_batch(OWNER_SCHEMA)?;
+    owner(&c, conn)
+}
+
 const TRIGGERS: &str = "
     CREATE TRIGGER IF NOT EXISTS messages_ai AFTER INSERT ON messages BEGIN
         INSERT INTO messages_fts(rowid, subject, body)
@@ -173,12 +195,9 @@ fn ensure_schema(c: &Connection) -> rusqlite::Result<()> {
             count   INTEGER NOT NULL,
             PRIMARY KEY (conn, subject, field, minute)
         ) WITHOUT ROWID;
-        CREATE INDEX IF NOT EXISTS rollups_minute ON rollups (minute);
-        CREATE TABLE IF NOT EXISTS connections (
-            conn TEXT PRIMARY KEY,
-            name TEXT NOT NULL
-        ) WITHOUT ROWID;",
+        CREATE INDEX IF NOT EXISTS rollups_minute ON rollups (minute);",
     )?;
+    c.execute_batch(OWNER_SCHEMA)?;
     let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version < FTS_SCHEMA_VERSION {
         // Version 1 indexed the table directly and cannot be rebuilt.
@@ -270,19 +289,7 @@ impl Db {
     }
 
     pub fn owner(&self, conn: &str) -> rusqlite::Result<Owner> {
-        self.with(|c| {
-            let name = c
-                .query_row("SELECT name FROM connections WHERE conn = ?", [conn], |r| {
-                    r.get(0)
-                })
-                .optional()?;
-            if let Some(name) = name {
-                return Ok(Owner::Name(name));
-            }
-            let recorded = "SELECT EXISTS (SELECT 1 FROM messages WHERE conn = ?)";
-            c.query_row(recorded, [conn], |r| r.get(0))
-                .map(|any| if any { Owner::Unnamed } else { Owner::Nobody })
-        })
+        self.with(|c| owner(c, conn))
     }
 
     pub fn save_owner(&self, conn: &str, name: &str) -> rusqlite::Result<()> {

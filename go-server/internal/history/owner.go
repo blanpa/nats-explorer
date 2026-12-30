@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"log"
+	"os"
 )
 
 // What is recorded belongs to a connection by its id, and an account may be
@@ -25,18 +26,42 @@ func (t *Tee) owner(connID string) (name string, recorded bool, err error) {
 	if name, ok := t.owners[connID]; ok {
 		return name, true, nil
 	}
-	db := t.DB()
-	if db == nil {
+	if db := t.DB(); db != nil {
+		return ownerIn(db.db, connID)
+	}
+	// Switched off, the file stays and can be switched on again, with
+	// everything in it.
+	if t.file == "" {
 		return "", false, nil
 	}
-	err = db.db.QueryRow(`SELECT name FROM connections WHERE conn = ?`, connID).Scan(&name)
+	if _, err := os.Stat(t.file); errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	db, err := sql.Open("sqlite", t.file+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		return "", false, err
+	}
+	defer db.Close()
+	if _, err := db.Exec(ownerSchema); err != nil {
+		return "", false, err
+	}
+	return ownerIn(db, connID)
+}
+
+const ownerSchema = `CREATE TABLE IF NOT EXISTS connections (
+	conn TEXT PRIMARY KEY,
+	name TEXT NOT NULL
+) WITHOUT ROWID`
+
+func ownerIn(db *sql.DB, connID string) (name string, recorded bool, err error) {
+	err = db.QueryRow(`SELECT name FROM connections WHERE conn = ?`, connID).Scan(&name)
 	if err == nil {
 		return name, true, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", false, err
 	}
-	err = db.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM messages WHERE conn = ?)`, connID).Scan(&recorded)
+	err = db.QueryRow(`SELECT EXISTS (SELECT 1 FROM messages WHERE conn = ?)`, connID).Scan(&recorded)
 	return "", recorded, err
 }
 

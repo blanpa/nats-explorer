@@ -147,6 +147,9 @@ impl Persistence {
         if !valid_max_bytes(o.max_bytes) {
             o.max_bytes = 0;
         }
+        if !o.path.is_empty() {
+            let _ = history.file.set(o.path.clone().into());
+        }
         let mut result = apply_filter(&history, &o.filter);
         if result.is_err() {
             o.filter.clear();

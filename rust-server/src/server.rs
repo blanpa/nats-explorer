@@ -289,10 +289,10 @@ impl App {
     /// the id would become readable with it.
     pub fn take(&self, id: &Identity, conn: &str, name: &str) -> Result<bool, String> {
         if !id.is_restricted() {
-            return self.history.claim(conn, name, |_| true);
+            return self.history.claim(conn, name, None);
         }
         let may = self.may_take(id, conn)?;
-        self.history.claim(conn, name, may)
+        self.history.claim(conn, name, Some(&may))
     }
 
     /// Asks the same without taking it.

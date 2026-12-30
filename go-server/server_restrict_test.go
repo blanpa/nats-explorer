@@ -338,6 +338,53 @@ func TestServerRestrictedClosedConnection(t *testing.T) {
 	closeConn(ops, "p1")
 }
 
+// Switching the history off leaves its file, and with it the names: an id
+// that is taken meanwhile would give its history away once it is on again.
+func TestServerRestrictedWhileHistoryIsOff(t *testing.T) {
+	ns := startNATS(t)
+	users, err := auth.ParseUsers(strings.NewReader(
+		"ops:admin:" + mustBcrypt(t, "pw") + "\nlab:admin:" + mustBcrypt(t, "pw") + ":lab*\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	start := func() (ops, lab *apiClient, stop func()) {
+		store, err := settings.Open(dir, settings.NewSecretStore(dir, false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := newTestServer(t, serverConfig{users: users, settings: store, historyDB: filepath.Join(dir, "history.db")})
+		return &apiClient{t: t, base: srv.URL, basic: "ops:pw"}, &apiClient{t: t, base: srv.URL, basic: "lab:pw"}, srv.Close
+	}
+	record := func(who *apiClient, on bool) {
+		t.Helper()
+		if st := who.do("PUT", "/api/history/persistence", map[string]any{"enabled": on, "retention": "24h", "fullText": true}, nil); st != 200 {
+			t.Fatalf("history on=%v: %d", on, st)
+		}
+	}
+	open := func(who *apiClient, id, name string) int {
+		return who.do("POST", "/api/connect", map[string]any{"id": id, "name": name, "servers": []string{ns.ClientURL()}, "authMethod": "none"}, nil)
+	}
+	ops, _, stop := start()
+	record(ops, true)
+	if st := open(ops, "p1", "prod"); st != 200 {
+		t.Fatalf("connect: %d", st)
+	}
+	ops.do("POST", "/api/disconnect-all", nil, nil)
+	record(ops, false)
+	stop()
+
+	ops, lab, stop := start()
+	defer stop()
+	defer ops.do("POST", "/api/disconnect-all", nil, nil)
+	if st := open(lab, "p1", "lab-2"); st != 403 {
+		t.Fatalf("lab opened prod's id while the history was off: %d", st)
+	}
+	if st := open(lab, "l1", "lab-1"); st != 200 {
+		t.Fatalf("lab opens its own: %d", st)
+	}
+}
+
 // The alert rules hold for every connection: only an admin of all of them
 // changes them or sees where they send to.
 func TestServerAlertRulesPerAccount(t *testing.T) {

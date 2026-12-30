@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use super::History;
-use super::db::Db;
+use super::db::{Db, owner_in_file};
 
 /// Whose a connection id is.
 #[derive(Debug, PartialEq)]
@@ -25,10 +25,14 @@ impl History {
         if let Some(name) = self.owners.lock().get(conn) {
             return Ok(Owner::Name(name.clone()));
         }
-        let from_db = self.db().map(|db| db.owner(conn)).transpose();
-        from_db
-            .map(|o| o.unwrap_or(Owner::Nobody))
-            .map_err(|e| e.to_string())
+        // Switched off, the file stays and can be switched on again, with
+        // everything in it.
+        let known = match (self.db(), self.file.get()) {
+            (Some(db), _) => db.owner(conn),
+            (None, Some(file)) if file.exists() => owner_in_file(file, conn),
+            _ => Ok(Owner::Nobody),
+        };
+        known.map_err(|e| e.to_string())
     }
 
     /// Notes the name a connection is about to be opened under, unless `may`
@@ -37,10 +41,12 @@ impl History {
         &self,
         conn: &str,
         name: &str,
-        may: impl Fn(Owner) -> bool,
+        may: Option<&dyn Fn(Owner) -> bool>,
     ) -> Result<bool, String> {
         let _one_at_a_time = self.claiming.lock();
-        if !may(self.owner(conn)?) {
+        if let Some(may) = may
+            && !may(self.owner(conn)?)
+        {
             return Ok(false);
         }
         self.owners.lock().insert(conn.into(), name.into());
@@ -79,17 +85,27 @@ mod tests {
         let open = || Db::open(dir.path().join("h.db"), Duration::ZERO).unwrap();
         let h = History::new(0);
         assert_eq!(h.owner("p1"), Ok(Owner::Nobody));
-        assert_eq!(h.claim("p1", "prod", |_| true), Ok(true));
+        assert_eq!(h.claim("p1", "prod", None), Ok(true));
         // Named before the database was switched on.
         h.set_db(Some(open()));
         h.append(&"old".into(), test_record("a", "x", 1, 1));
         h.set_db(None).unwrap().close();
 
+        // Switched off, the file still knows.
+        let h = History::new(0);
+        h.file.set(dir.path().join("h.db")).unwrap();
+        assert_eq!(h.owner("p1"), Ok(Owner::Name("prod".into())));
+        assert_eq!(h.owner("old"), Ok(Owner::Unnamed));
+        assert_eq!(h.owner("new"), Ok(Owner::Nobody));
+
         let h = History::new(0);
         h.set_db(Some(open()));
         assert_eq!(h.owner("p1"), Ok(Owner::Name("prod".into())));
         assert_eq!(h.owner("old"), Ok(Owner::Unnamed));
-        assert_eq!(h.claim("p1", "lab", |o| o == Owner::Nobody), Ok(false));
+        assert_eq!(
+            h.claim("p1", "lab", Some(&|o| o == Owner::Nobody)),
+            Ok(false)
+        );
         assert_eq!(h.owner("p1"), Ok(Owner::Name("prod".into())));
     }
 }
