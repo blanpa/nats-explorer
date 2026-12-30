@@ -4,6 +4,14 @@ All notable changes to NATS Explorer. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-30
+
+A security release for servers with accounts. It closes what 0.8.0 left
+open for accounts narrowed to some connections, keeps webhook URLs to the
+admins who set them, and updates the Go modules with known
+vulnerabilities. Coming from 0.7.1 or older, read the entry of 0.8.0 as
+well: it says what to do after the update.
+
 ### Security
 - **A closed connection keeps its owner.** An admin account narrowed to some connections could open a connection of its own under the id of a closed one it may not see, and then read what was recorded of it. Both servers now remember the name a connection was last open under, in the history database also across a restart, and refuse its id to such an account; the same goes for saving a connection under it. A history recorded before this version has no names yet: where the connection is not among the saved ones, an admin of every connection has to open it once before a narrowed account can.
 - **Alert rules belong to admins of every connection.** A rule applies to all connections and sends what it matches to its webhook, so an admin narrowed to some connections could have messages of the others sent out. Changing rules and maintenance windows now takes an admin who is not narrowed; the others still see them, try a rule on what they may see, and mark alerts as seen.
@@ -363,6 +371,7 @@ The first release that ships as an installable desktop application. Everything b
 
 Initial web UI: subject tree, message detail, JetStream, Key-Value, Object Store, services, monitoring, multi-connection, Docker and cross-compiled server binaries.
 
+[0.8.1]: https://github.com/blanpa/nats-explorer/releases/tag/v0.8.1
 [0.8.0]: https://github.com/blanpa/nats-explorer/releases/tag/v0.8.0
 [0.7.1]: https://github.com/blanpa/nats-explorer/releases/tag/v0.7.1
 [0.7.0]: https://github.com/blanpa/nats-explorer/releases/tag/v0.7.0

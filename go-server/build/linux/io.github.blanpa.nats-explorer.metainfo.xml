@@ -99,6 +99,9 @@
   </screenshots>
 
   <releases>
+    <release version="0.8.1" date="2026-12-30">
+      <url type="details">https://github.com/blanpa/nats-explorer/releases/tag/v0.8.1</url>
+    </release>
     <release version="0.8.0" date="2026-12-29">
       <url type="details">https://github.com/blanpa/nats-explorer/releases/tag/v0.8.0</url>
     </release>
