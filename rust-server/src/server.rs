@@ -15,7 +15,7 @@ use axum::routing::{any, delete, get, post, put};
 use axum::serve::ListenerExt;
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 use tower_http::catch_panic::CatchPanicLayer;
@@ -30,16 +30,16 @@ use crate::handlers::{
     objects, publish, run, search, services, settings as ui_settings, stream_backup, streams,
     topology,
 };
-use crate::history::History;
 use crate::history::persistence::{Persistence, PersistenceOptions, SETTINGS_KEY};
+use crate::history::{History, owner::Owner};
 use crate::http::{self, ApiError, ApiResult, Caller, Params, error, host, json as answer};
 use crate::message::Kind;
 use crate::schema::{self, pinned};
-use crate::settings::Settings;
+use crate::settings::{CONNECTIONS_KEY, Settings};
 use crate::subscription::{Event, Manager, View};
 use crate::ui::{self, Ui};
 use crate::update::api as update;
-use crate::ws::{Allow, Client, Hub, MAX_MESSAGE};
+use crate::ws::{Allow, Client, Hub, MAX_MESSAGE, Rights};
 use crate::{audit, autoconnect, contexts, filter, godur, metrics, version};
 
 /// The largest JSON body: a message as large as a server takes, in base64.
@@ -135,9 +135,7 @@ impl App {
         let hub = Arc::new(Hub::default());
         let tabs = hub.clone();
         let changed = move |active: Vec<alerts::Alert>, events: Vec<alerts::Event>| {
-            tabs.broadcast_each(|c| {
-                Some(alerts::api::Push::new(&active, &events, |id| c.may_see(id)))
-            });
+            tabs.broadcast_each(|c| Some(alerts::api::Push::new(&active, &events, c)));
         };
         if !cfg.smtp.host.is_empty() {
             crate::log!("Alert emails go through {}", cfg.smtp.host);
@@ -284,6 +282,46 @@ impl App {
 
     pub fn allows(&self, id: &Identity, conn: &str) -> bool {
         !id.is_restricted() || id.allows(conn, &self.store.status(conn).name)
+    }
+
+    /// Notes the name a connection is opened under, unless its id belongs to
+    /// one the account may not see, open or closed: what was recorded under
+    /// the id would become readable with it.
+    pub fn take(&self, id: &Identity, conn: &str, name: &str) -> Result<bool, String> {
+        if !id.is_restricted() {
+            return self.history.claim(conn, name, |_| true);
+        }
+        let may = self.may_take(id, conn)?;
+        self.history.claim(conn, name, may)
+    }
+
+    /// Asks the same without taking it.
+    pub fn is_free(&self, id: &Identity, conn: &str) -> Result<bool, String> {
+        if !id.is_restricted() {
+            return Ok(true);
+        }
+        let may = self.may_take(id, conn)?;
+        self.history.owner(conn).map(may)
+    }
+
+    fn may_take(&self, id: &Identity, conn: &str) -> Result<impl Fn(Owner) -> bool, String> {
+        let open = self.store.status(conn).name;
+        let saved = self.settings.as_ref().and_then(|s| s.get(CONNECTIONS_KEY));
+        let entries = saved.iter().filter_map(Value::as_array).flatten();
+        let entries = entries.filter(|c| c["id"].as_str() == Some(conn));
+        let saved: Vec<_> = entries.map(|c| c["name"].as_str().unwrap_or("")).collect();
+        let visible = (open.is_empty() || id.allows(conn, &open))
+            && saved.iter().all(|name| id.allows(conn, name));
+        let known = !saved.is_empty();
+        Ok(move |owner: Owner| {
+            visible
+                && match owner {
+                    Owner::Nobody => true,
+                    Owner::Name(name) => id.allows(conn, &name),
+                    // Only the saved name can say.
+                    Owner::Unnamed => known || id.allows(conn, ""),
+                }
+        })
     }
 
     /// The connections a caller may see.
@@ -564,6 +602,7 @@ async fn websocket(
     }
     let binary = q.get("enc") == "msgpack";
     let gate = app.clone();
+    let runs_server = id.runs_server();
     let allow: Allow = id.is_restricted().then(|| {
         Arc::new(move |conn: &str| gate.allows(&id, conn))
             as Arc<dyn Fn(&str) -> bool + Send + Sync>
@@ -575,7 +614,8 @@ async fn websocket(
                 app.hub
                     .send(client, &connections_for(&app.store.statuses(), client));
             };
-            app.hub.serve(socket, binary, allow, hello).await;
+            let rights = Rights { allow, runs_server };
+            app.hub.serve(socket, binary, rights, hello).await;
         })
 }
 

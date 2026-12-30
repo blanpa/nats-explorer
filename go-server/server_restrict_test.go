@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -254,6 +255,176 @@ func TestServerSavedConnectionsPerAccount(t *testing.T) {
 	}
 	if st := as("lab").do("PUT", "/api/settings/ne.bookmarks.v1", []string{}, nil); st != 200 {
 		t.Fatalf("lab could not save a bookmark: %d", st)
+	}
+}
+
+// A closed connection still belongs to the name it was open under, also after
+// a restart: opening its id again under another name would hand over what was
+// recorded of it.
+func TestServerRestrictedClosedConnection(t *testing.T) {
+	ns := startNATS(t)
+	users, err := auth.ParseUsers(strings.NewReader(
+		"ops:admin:" + mustBcrypt(t, "pw") + "\nlab:admin:" + mustBcrypt(t, "pw") + ":lab*\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	start := func() (ops, lab *apiClient, stop func()) {
+		store, err := settings.Open(dir, settings.NewSecretStore(dir, false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := newTestServer(t, serverConfig{users: users, settings: store, historyDB: filepath.Join(dir, "history.db"), historyManaged: true})
+		return &apiClient{t: t, base: srv.URL, basic: "ops:pw"}, &apiClient{t: t, base: srv.URL, basic: "lab:pw"}, srv.Close
+	}
+	open := func(who *apiClient, id, name string) int {
+		return who.do("POST", "/api/connect", map[string]any{"id": id, "name": name, "servers": []string{ns.ClientURL()}, "authMethod": "none"}, nil)
+	}
+	closeConn := func(who *apiClient, id string) {
+		t.Helper()
+		if st := who.do("POST", "/api/disconnect", map[string]string{"connId": id}, nil); st != 200 {
+			t.Fatalf("disconnect %s: %d", id, st)
+		}
+	}
+	refused := func(when string, lab *apiClient) {
+		t.Helper()
+		if st := open(lab, "p1", "lab-2"); st != 403 {
+			t.Fatalf("%s, lab opened prod's id: %d", when, st)
+		}
+		if st := lab.do("PUT", "/api/settings/ne.connections.v2", []map[string]any{{"id": "p1", "name": "lab-2"}}, nil); st != 403 {
+			t.Fatalf("%s, lab saved prod's id: %d", when, st)
+		}
+		if st := lab.do("GET", "/api/history?subject=a&connId=p1", nil, nil); st != 403 {
+			t.Fatalf("%s, lab read prod's history: %d", when, st)
+		}
+	}
+
+	ops, lab, stop := start()
+	if st := open(ops, "p1", "prod"); st != 200 {
+		t.Fatalf("connect: %d", st)
+	}
+	closeConn(ops, "p1")
+	refused("closed", lab)
+	// Its own it opens again, under another name of its own too.
+	for _, name := range []string{"lab-1", "lab-1", "lab-one"} {
+		if st := open(lab, "l1", name); st != 200 {
+			t.Fatalf("lab opens its own as %s: %d", name, st)
+		}
+		closeConn(lab, "l1")
+	}
+	stop()
+
+	ops, lab, stop = start()
+	defer stop()
+	refused("after a restart", lab)
+	if st := open(lab, "l1", "lab-1"); st != 200 {
+		t.Fatalf("after a restart, lab opens its own: %d", st)
+	}
+	closeConn(lab, "l1")
+	// Saved by somebody else and never open: not free either.
+	if st := ops.do("PUT", "/api/settings/ne.connections.v2", []map[string]any{{"id": "p2", "name": "prod-2"}}, nil); st != 200 {
+		t.Fatalf("save: %d", st)
+	}
+	if st := open(lab, "p2", "lab-2"); st != 403 {
+		t.Fatalf("lab opened the id of a saved connection: %d", st)
+	}
+	// Whoever runs the server may hand it over.
+	if st := open(ops, "p1", "lab-3"); st != 200 {
+		t.Fatalf("ops renames: %d", st)
+	}
+	if st := lab.do("GET", "/api/history?subject=a&connId=p1", nil, nil); st != 200 {
+		t.Fatalf("lab reads what became its own: %d", st)
+	}
+	closeConn(ops, "p1")
+}
+
+// The alert rules hold for every connection: only an admin of all of them
+// changes them or sees where they send to.
+func TestServerAlertRulesPerAccount(t *testing.T) {
+	ns := startNATS(t)
+	users, err := auth.ParseUsers(strings.NewReader(
+		"ops:admin:" + mustBcrypt(t, "pw") + "\neve:viewer:" + mustBcrypt(t, "pw") + "\nlab:admin:" + mustBcrypt(t, "pw") + ":lab*\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	store, err := settings.Open(dir, settings.NewSecretStore(dir, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := newTestServer(t, serverConfig{users: users, settings: store})
+	as := func(who string) *apiClient { return &apiClient{t: t, base: srv.URL, basic: who + ":pw"} }
+	hook := "http://127.0.0.1:1/s3cr3t-hook"
+	rule := map[string]any{"id": "r1", "name": "Hot", "pattern": "al.>", "expr": "payload.t > 30", "severity": "critical", "enabled": true, "webhook": hook, "email": "s3cr3t@example.com"}
+	if st := as("ops").do("PUT", "/api/alerts/rules/r1", rule, nil); st != 200 {
+		t.Fatalf("ops saves a rule: %d", st)
+	}
+	for _, who := range []string{"eve", "lab"} {
+		for _, c := range []struct {
+			method, path string
+			body         any
+		}{
+			{"PUT", "/api/alerts/rules", []any{}},
+			{"PUT", "/api/alerts/rules/r2", rule},
+			{"PUT", "/api/alerts/rules/x%2Ftest", rule},
+			{"DELETE", "/api/alerts/rules/r1", nil},
+			{"PUT", "/api/alerts/maintenance", []any{}},
+		} {
+			if st := as(who).do(c.method, c.path, c.body, nil); st != 403 {
+				t.Errorf("%s: %s %s: %d", who, c.method, c.path, st)
+			}
+		}
+	}
+	if st := as("lab").do("POST", "/api/alerts/rules/r2/test", rule, nil); st != 200 {
+		t.Errorf("lab tries a rule: %d", st)
+	}
+
+	// A webhook that fails, seen over the socket and in the log.
+	hdr := http.Header{}
+	req, _ := http.NewRequest("GET", srv.URL, nil)
+	req.SetBasicAuth("eve", "pw")
+	hdr.Set("Authorization", req.Header.Get("Authorization"))
+	sock, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(srv.URL, "http")+"/ws", hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sock.Close()
+	if st := as("ops").do("POST", "/api/connect", map[string]any{"id": "l1", "name": "lab-1", "servers": []string{ns.ClientURL()}, "authMethod": "none"}, nil); st != 200 {
+		t.Fatalf("connect: %d", st)
+	}
+	defer as("ops").do("POST", "/api/disconnect-all", nil, nil)
+	as("ops").do("POST", "/api/publish", map[string]string{"connId": "l1", "subject": "al.x", "payload": `{"t": 40}`}, nil)
+	var pushed []any
+	for len(pushed) == 0 {
+		pushed, _ = readEvent(t, sock, "alerts")["events"].([]any)
+	}
+	const neutral = "the notification could not be sent"
+	if got := pushed[0].(map[string]any)["webhookError"]; got != neutral {
+		t.Errorf("eve's socket says %v", got)
+	}
+	read := func(who, path string) string {
+		var got json.RawMessage
+		if st := as(who).do("GET", path, nil, &got); st != 200 {
+			t.Fatalf("%s: %s: %d", who, path, st)
+		}
+		return string(got)
+	}
+	for _, who := range []string{"eve", "lab"} {
+		if got := read(who, "/api/alerts/rules"); !strings.Contains(got, "Hot") || strings.Contains(got, "s3cr3t") {
+			t.Errorf("%s reads the rules %s", who, got)
+		}
+		if got := read(who, "/api/settings"); strings.Contains(got, "s3cr3t") || strings.Contains(got, "ne.alerts.v1") {
+			t.Errorf("%s reads the settings %s", who, got)
+		}
+		if got := read(who, "/api/alerts/events"); !strings.Contains(got, neutral) || strings.Contains(got, "webhook:") {
+			t.Errorf("%s reads the log %s", who, got)
+		}
+	}
+	if got := read("ops", "/api/alerts/rules"); !strings.Contains(got, hook) {
+		t.Errorf("ops reads the rules %s", got)
+	}
+	if got := read("ops", "/api/alerts/events"); !strings.Contains(got, "webhook: ") {
+		t.Errorf("ops reads the log %s", got)
 	}
 }
 

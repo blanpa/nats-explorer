@@ -79,6 +79,12 @@ impl Identity {
         !self.connections.is_empty()
     }
 
+    /// Whether the identity decides what holds for every connection: an admin
+    /// who is not narrowed to some of them.
+    pub fn runs_server(&self) -> bool {
+        self.role == Role::Admin && !self.is_restricted()
+    }
+
     pub fn allows(&self, id: &str, name: &str) -> bool {
         let hit = |p: &String| glob(p, id) || !name.is_empty() && glob(p, name);
         self.connections.is_empty() || self.connections.iter().any(hit)
@@ -535,10 +541,9 @@ pub async fn restrict(
                 Err(e) => return refuse(e),
             };
             if path == "/connect" {
-                // A new connection is judged by the name it will have, and
-                // must not take the place of one the account may not see.
-                let taken = !b.id.is_empty() && !app.store.status(&b.id).name.is_empty();
-                if !id.allows(&b.id, &b.name) || taken && !app.allows(&id, &b.id) {
+                // A new connection is judged by the name it will have. Whether
+                // the id is free for it, the handler asks when it takes it.
+                if !id.allows(&b.id, &b.name) {
                     return refuse(format!(
                         "this account may not open a connection named {}",
                         b.name

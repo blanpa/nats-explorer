@@ -27,10 +27,20 @@ type Client struct {
 	once sync.Once
 	// binary clients receive MessagePack frames instead of JSON text.
 	binary bool
-	// Allow says whether the tab may see a connection; nil sees all. Set
-	// once when the client is added, from the caller's identity.
-	Allow func(connID string) bool
+	Rights
 }
+
+// Rights are what the caller's identity gives a tab, set once when the
+// client is added.
+type Rights struct {
+	// Allow says whether the tab may see a connection; nil sees all.
+	Allow func(connID string) bool
+	// RunsServer: see auth.Identity.
+	RunsServer bool
+}
+
+// MaySee says whether the tab may see a connection.
+func (r Rights) MaySee(connID string) bool { return r.Allow == nil || r.Allow(connID) }
 
 // ConnScoped is an event about one connection: a tab that may not see the
 // connection does not get it.
@@ -39,22 +49,19 @@ type ConnScoped interface{ ConnScope() string }
 // Scoped is an event about several connections: each tab gets the part it
 // may see, or nothing when ScopeFor answers nil.
 type Scoped interface {
-	ScopeFor(allow func(connID string) bool) interface{}
+	ScopeFor(r Rights) interface{}
 }
 
 // scoped is what a client receives of an event: the event, a narrowed
 // copy, or nil for nothing.
 func (c *Client) scoped(event interface{}) interface{} {
-	if c.Allow == nil {
-		return event
-	}
 	switch e := event.(type) {
 	case ConnScoped:
-		if !c.Allow(e.ConnScope()) {
+		if !c.MaySee(e.ConnScope()) {
 			return nil
 		}
 	case Scoped:
-		return e.ScopeFor(c.Allow)
+		return e.ScopeFor(c.Rights)
 	}
 	return event
 }
@@ -105,17 +112,14 @@ func NewHub() *Hub {
 // concurrent Broadcast can never hit a closed channel. binary selects
 // MessagePack frames for this client.
 //
-// allow, when not nil, narrows what the client is sent to the connections
-// it says yes to; it is fixed before the client is visible to a broadcast.
-func (h *Hub) AddClient(conn *websocket.Conn, binary bool, allow ...func(connID string) bool) *Client {
+// rights narrow what the client is sent; they are fixed before the client is visible to a broadcast.
+func (h *Hub) AddClient(conn *websocket.Conn, binary bool, rights Rights) *Client {
 	client := &Client{
 		conn:   conn,
 		send:   make(chan []byte, sendBuffer),
 		done:   make(chan struct{}),
 		binary: binary,
-	}
-	if len(allow) > 0 {
-		client.Allow = allow[0]
+		Rights: rights,
 	}
 
 	h.mu.Lock()
@@ -212,11 +216,12 @@ func (h *Hub) SendToClient(c *Client, event interface{}) {
 // Broadcast sends an event to every client, encoding it once per format.
 func (h *Hub) Broadcast(event interface{}) {
 	var encoded [2][]byte
+	_, scoped := event.(Scoped)
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	for client := range h.clients {
-		// A restricted tab gets its own encoding of what it may see.
-		if client.Allow != nil {
+		// A tab with fewer rights gets its own encoding of what it may see.
+		if client.Allow != nil || scoped && !client.RunsServer {
 			if ev := client.scoped(event); ev != nil {
 				if data, err := Encode(ev, client.binary); err == nil {
 					select {

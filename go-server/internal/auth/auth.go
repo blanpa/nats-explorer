@@ -67,6 +67,10 @@ func (id Identity) AllowsConn(connID, name string) bool {
 // Restricted says whether the identity sees less than every connection.
 func (id Identity) Restricted() bool { return len(id.Connections) > 0 }
 
+// RunsServer says whether the identity decides what holds for every
+// connection: an admin who is not narrowed to some of them.
+func (id Identity) RunsServer() bool { return id.Role == RoleAdmin && !id.Restricted() }
+
 // User is one line of the users file.
 type User struct {
 	Name string

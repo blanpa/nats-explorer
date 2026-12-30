@@ -7,7 +7,8 @@ use std::time::Instant;
 
 use serde::Deserialize;
 
-use crate::connection::Config;
+use crate::auth::Identity;
+use crate::connection::{Config, scrub};
 use crate::server::App;
 use crate::settings::CONNECTIONS_KEY;
 
@@ -48,6 +49,7 @@ pub async fn open_saved(app: Arc<App>) {
         Err(e) => return crate::log!("auto-connect: saved connections unreadable: {e}"),
     };
     let wanted = |s: &Saved| s.auto_connect || app.cfg.reopen.contains(&s.config.id);
+    let owner = Identity::default();
     for s in saved.into_iter().filter(wanted) {
         let mut cfg = s.config;
         if cfg.subscriptions.is_empty() {
@@ -57,6 +59,10 @@ pub async fn open_saved(app: Arc<App>) {
         cfg.subscriptions
             .extend(topics.filter_map(|(k, _)| system_topic(k)).map(Into::into));
         let (id, name) = (cfg.id.clone(), cfg.name.clone());
+        let shown = scrub(&name, &[std::slice::from_ref(&name), &cfg.servers].concat());
+        if let Err(e) = tokio::task::block_in_place(|| app.take(&owner, &id, &shown)) {
+            crate::log!("auto-connect {name:?}: {e}");
+        }
         let started = Instant::now();
         let mut opened = app.store.connect(cfg.clone()).await;
         // The explorer may start before NATS does. A server that answers and

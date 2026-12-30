@@ -13,6 +13,7 @@ import (
 
 type ConnectionHandler struct {
 	Store          *connection.Store
+	Owners         Owners
 	OnConnected    func(connID string, cfg connection.Config)
 	OnDisconnected func(connID string)
 	// OnSubscriptionsChanged restarts the live feed with the new patterns.
@@ -93,10 +94,20 @@ func (h *ConnectionHandler) Connect(w http.ResponseWriter, r *http.Request) {
 	// Everyone who may see the connection reads its name, which may be its URL.
 	cfg.Name = connection.Scrub(cfg.Name, append([]string{cfg.Name}, cfg.Servers...))
 	// A new connection is judged by the name it will have, and must not
-	// take the place of one the account may not see.
-	taken := h.Store.GetStatus(cfg.ID).Name != ""
-	if !auth.FromContext(r.Context()).AllowsConn(cfg.ID, cfg.Name) || taken && !MayUse(h.Store, r, cfg.ID) {
+	// take the place of one the account may not see, open or closed: what
+	// was recorded under the id would become readable with it.
+	id := auth.FromContext(r.Context())
+	if !id.AllowsConn(cfg.ID, cfg.Name) {
 		writeError(w, http.StatusForbidden, "this account may not open a connection named "+cfg.Name)
+		return
+	}
+	mine, err := h.Owners.Take(id, cfg.ID, cfg.Name)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if !mine {
+		writeError(w, http.StatusForbidden, "this account may not open a connection with the id "+cfg.ID+": it belongs to another one")
 		return
 	}
 

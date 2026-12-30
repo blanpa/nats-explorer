@@ -4,6 +4,13 @@ All notable changes to NATS Explorer. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+### Security
+- **A closed connection keeps its owner.** An admin account narrowed to some connections could open a connection of its own under the id of a closed one it may not see, and then read what was recorded of it. Both servers now remember the name a connection was last open under, in the history database also across a restart, and refuse its id to such an account; the same goes for saving a connection under it. A history recorded before this version has no names yet: where the connection is not among the saved ones, an admin of every connection has to open it once before a narrowed account can.
+- **Alert rules belong to admins of every connection.** A rule applies to all connections and sends what it matches to its webhook, so an admin narrowed to some connections could have messages of the others sent out. Changing rules and maintenance windows now takes an admin who is not narrowed; the others still see them, try a rule on what they may see, and mark alerts as seen.
+- **Where alerts are sent is no longer shown to everyone.** Viewers and narrowed accounts read the webhook URLs and email addresses of the rules, in the rules, in the settings and in the reason a notification failed. Whoever knows a webhook URL can post to it: if you do not trust everyone who had an account, renew it.
+- **The audit log keeps the address a request came from.** It believed whatever address a request claimed in `X-Forwarded-For`, `X-Real-IP` or `True-Client-IP`. It now writes `1.2.3.4 (via 10.0.0.5)`: what the proxy says, and who said it. `True-Client-IP` is no longer read.
+- **Dependencies.** Wails 2.13, chi 5.4, go-jose 4.1.6, compress 1.20.2 and Echo 4.16.3, which close every known vulnerability in the Go modules that has a fix. The critical one was in Echo, which only comes along with Wails and is not part of the server.
+
 ## [0.8.0] - 2026-12-29
 
 A security release, and the application a second time in Rust. Update

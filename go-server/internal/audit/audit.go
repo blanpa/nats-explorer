@@ -293,10 +293,6 @@ func Middleware(store Store) func(http.Handler) http.Handler {
 
 			id := auth.FromContext(r.Context())
 			connID, summary := Summarize(r.Method, r.URL.Path, r.URL.Query(), peek)
-			ip := r.RemoteAddr
-			if host, _, err := net.SplitHostPort(ip); err == nil {
-				ip = host
-			}
 			status := ww.Status()
 			if status == 0 {
 				status = http.StatusOK
@@ -305,7 +301,7 @@ func Middleware(store Store) func(http.Handler) http.Handler {
 				Time:    started.UnixMilli(),
 				User:    id.Name,
 				Role:    string(id.Role),
-				IP:      ip,
+				IP:      clientIP(r),
 				Method:  r.Method,
 				Path:    r.URL.Path,
 				ConnID:  connID,
@@ -314,4 +310,24 @@ func Middleware(store Store) func(http.Handler) http.Handler {
 			})
 		})
 	}
+}
+
+// clientIP is who sent a request. A proxy in front says it in a header, but
+// so can anyone who reaches the server directly: the address the request
+// really came from stays beside it.
+func clientIP(r *http.Request) string {
+	peer := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(peer); err == nil {
+		peer = host
+	}
+	told := r.Header.Get("X-Real-IP")
+	if told == "" {
+		// The nearest proxy appends; what is before it came with the request.
+		hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+		told = hops[len(hops)-1]
+	}
+	if ip := net.ParseIP(strings.TrimSpace(told)); ip != nil && ip.String() != peer {
+		return ip.String() + " (via " + peer + ")"
+	}
+	return peer
 }

@@ -116,18 +116,26 @@ fn split(id: &Identity, saved: Value) -> (Vec<Value>, Vec<Value>) {
 
 /// What an account narrowed to some connections stores when it saves its
 /// list: the connections it does not see stay as they are.
-fn narrowed(id: &Identity, wanted: Value, stored: Value) -> Result<Value, &'static str> {
+/// Neither do they take an id that `is_free` refuses: connecting at start
+/// opens it without asking who saved it.
+fn narrowed(
+    id: &Identity,
+    wanted: Value,
+    stored: Value,
+    is_free: impl Fn(&str) -> Result<bool, String>,
+) -> Result<Value, String> {
     let (mut mine, foreign) = split(id, wanted);
     if !foreign.is_empty() {
-        return Err("this account may not save a connection under that name");
+        return Err("this account may not save a connection under that name".into());
     }
     let (_, hidden) = split(id, stored);
     if mine.iter().any(ambiguous) {
-        return Err("a connection needs an id, and only one");
+        return Err("a connection needs an id, and only one".into());
     }
-    let taken = |c: &Value| hidden.iter().any(|h| h["id"] == c["id"]);
-    if mine.iter().any(taken) {
-        return Err("this account may not replace that connection");
+    for c in &mine {
+        if hidden.iter().any(|h| h["id"] == c["id"]) || !is_free(c["id"].as_str().unwrap_or(""))? {
+            return Err("this account may not replace that connection".into());
+        }
     }
     mine.extend(hidden);
     Ok(Value::Array(mine))
@@ -144,7 +152,10 @@ fn store(app: &App) -> ApiResult<&Settings> {
 pub async fn all(State(app): State<Arc<App>>, Caller(id): Caller) -> ApiResult {
     let store = store(&app)?;
     let mut entries = block_in_place(|| store.all()).map_err(internal)?;
-    entries.retain(|key, _| !server_owned(key));
+    // The rules name where alerts are sent, and a webhook URL is a key.
+    entries.retain(|key, _| {
+        !server_owned(key) && (id.runs_server() || key != crate::alerts::api::RULES_KEY)
+    });
     if let Some(saved) = entries.get_mut(CONNECTIONS_KEY) {
         if id.role != Role::Admin {
             *saved = store.get(CONNECTIONS_KEY).unwrap_or_default();
@@ -172,8 +183,8 @@ pub async fn put(
     if id.is_restricted() && key == CONNECTIONS_KEY {
         let mut stored = block_in_place(|| store.all()).map_err(internal)?;
         let stored = stored.remove(CONNECTIONS_KEY).unwrap_or_default();
-        value =
-            narrowed(&id, value, stored).map_err(|e| ApiError(StatusCode::FORBIDDEN, e.into()))?;
+        value = block_in_place(|| narrowed(&id, value, stored, |conn| app.is_free(&id, conn)))
+            .map_err(|e| ApiError(StatusCode::FORBIDDEN, e))?;
     }
     block_in_place(|| store.set(&key, value)).map_err(bad_request)?;
     success()

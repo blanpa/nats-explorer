@@ -3,6 +3,7 @@
 //! optional SQLite copy reaches back further.
 
 pub mod db;
+pub mod owner;
 pub mod persistence;
 
 use std::cmp::Ordering as Cmp;
@@ -214,6 +215,9 @@ pub struct History {
     /// Decides what reaches the disk. Memory is never filtered: the live feed
     /// and the tree show what actually arrives.
     persist: RwLock<Option<Arc<Program>>>,
+    /// The names of the connections opened since the start; see `owner`.
+    owners: Mutex<HashMap<String, String>>,
+    claiming: Mutex<()>,
 }
 
 impl History {
@@ -238,6 +242,8 @@ impl History {
                 .collect(),
             db: RwLock::new(None),
             persist: RwLock::new(None),
+            owners: Default::default(),
+            claiming: Mutex::new(()),
         }
     }
 
@@ -417,10 +423,6 @@ impl History {
     /// The database messages are copied to, when one is switched on.
     pub fn db(&self) -> Option<Arc<Db>> {
         self.db.read().clone()
-    }
-
-    fn set_db(&self, db: Option<Arc<Db>>) -> Option<Arc<Db>> {
-        std::mem::replace(&mut *self.db.write(), db)
     }
 
     fn set_persist_filter(&self, p: Option<Arc<Program>>) {

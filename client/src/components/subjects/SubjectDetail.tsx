@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, errorMessage } from '../../lib/api';
-import { useCanWrite } from '../../lib/auth';
+import { useCanWrite, useRunsServer } from '../../lib/auth';
 import { clearSubject, loadOlder, loadOlderBranch } from '../../lib/feed';
 import { byArrival, newerFirst, recentRate } from '../../lib/messages';
 import { useAsync } from '../../lib/useAsync';
@@ -128,6 +128,7 @@ function SingleSubjectView() {
   const search = useHistorySearch(subject, range);
   const bookmarks = useBookmarks(s => s.items);
   const canWrite = useCanWrite();
+  const canEditRules = useRunsServer();
   // Messages of the chosen time range from the persistent history.
   const ranged = useAsync(
     () => (subject && range ? api.getHistoryRange(subject, { from: range.from, to: range.to, branch: true, limit: RANGE_PAGE, count: true }) : null),
@@ -475,9 +476,11 @@ function SingleSubjectView() {
               </DropdownMenu.Item>
               {canWrite && (
                 <>
-                  <DropdownMenu.Item className={itemClass} onSelect={() => setAlertDraft(alertRuleForSubject(subject, isBranch || shownBelow.length > 0))}>
-                    <Bell size={13} /> {isBranch || shownBelow.length > 0 ? 'Alert on this branch…' : 'Alert on this subject…'}
-                  </DropdownMenu.Item>
+                  {canEditRules && (
+                    <DropdownMenu.Item className={itemClass} onSelect={() => setAlertDraft(alertRuleForSubject(subject, isBranch || shownBelow.length > 0))}>
+                      <Bell size={13} /> {isBranch || shownBelow.length > 0 ? 'Alert on this branch…' : 'Alert on this subject…'}
+                    </DropdownMenu.Item>
+                  )}
                   <DropdownMenu.Separator className="h-px bg-line my-1" />
                   <DropdownMenu.Item className={`${itemClass} text-danger`} onSelect={clearThis}>
                     <Eraser size={13} /> {isBranch || shownBelow.length > 0 ? 'Clear history below…' : 'Clear history…'}

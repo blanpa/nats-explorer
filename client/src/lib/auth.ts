@@ -68,8 +68,8 @@ export const useAuth = create<AuthState>((set, get) => ({
       const data = (await res.json().catch(() => ({}))) as { error?: string };
       throw new Error(data.error || `${res.status} ${res.statusText}`);
     }
-    const id = (await res.json()) as { user: string; role: Role };
-    set({ authenticated: true, required: false, user: id.user, role: id.role });
+    const id = (await res.json()) as { user: string; role: Role; connections?: string[] };
+    set({ authenticated: true, required: false, user: id.user, role: id.role, connections: id.connections });
   },
   logout: async () => {
     await fetch(serverUrl('/api/logout'), { method: 'POST' }).catch(() => undefined);
@@ -81,6 +81,15 @@ export const useAuth = create<AuthState>((set, get) => ({
 /** Whether the current account may change things: publish, create, delete, edit settings. */
 export function canWrite(s: Pick<AuthState, 'mode' | 'role'>): boolean {
   return s.mode === 'none' || s.role === 'admin';
+}
+
+/** Whether the account may change what holds for every connection, as the alert rules do. */
+export function runsServer(s: Pick<AuthState, 'mode' | 'role' | 'connections'>): boolean {
+  return canWrite(s) && !s.connections?.length;
+}
+
+export function useRunsServer(): boolean {
+  return useAuth(runsServer);
 }
 
 export function useCanWrite(): boolean {

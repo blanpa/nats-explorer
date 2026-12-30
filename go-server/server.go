@@ -275,8 +275,10 @@ func createServer(staticFS fs.FS, cfg serverConfig) *appServer {
 		}
 	})
 
+	owners := handler.Owners{Store: store, History: tee, Settings: cfg.settings}
 	connHandler := &handler.ConnectionHandler{
 		Store:          store,
+		Owners:         owners,
 		OnConnected:    startManager,
 		OnDisconnected: stopManager,
 		OnSubscriptionsChanged: func(connID string, cfg connection.Config) {
@@ -411,7 +413,7 @@ func createServer(staticFS fs.FS, cfg serverConfig) *appServer {
 			var target struct {
 				ConnID string `json:"connId"`
 			}
-			if json.Unmarshal(data, &target) == nil && target.ConnID != "" && !c.Allow(target.ConnID) {
+			if json.Unmarshal(data, &target) == nil && target.ConnID != "" && !c.MaySee(target.ConnID) {
 				return
 			}
 		}
@@ -429,7 +431,6 @@ func createServer(staticFS fs.FS, cfg serverConfig) *appServer {
 	}
 
 	r := chi.NewRouter()
-	r.Use(middleware.RealIP)
 	r.Use(middleware.Recoverer)
 	r.Use(middleware.Compress(5, "application/json"))
 	if cfg.mode == "desktop" {
@@ -498,10 +499,11 @@ func createServer(staticFS fs.FS, cfg serverConfig) *appServer {
 		// An account narrowed to some connections sees only those, on the
 		// socket as in the API.
 		var allow func(string) bool
-		if id := auth.FromContext(req.Context()); id.Restricted() {
+		id := auth.FromContext(req.Context())
+		if id.Restricted() {
 			allow = func(connID string) bool { return id.AllowsConn(connID, store.GetStatus(connID).Name) }
 		}
-		client := hub.AddClient(conn, req.URL.Query().Get("enc") == "msgpack", allow)
+		client := hub.AddClient(conn, req.URL.Query().Get("enc") == "msgpack", ws.Rights{Allow: allow, RunsServer: id.RunsServer()})
 
 		// The tree follows once the tab sends its view.
 		hub.SendToClient(client, connectionsOf(store.AllStatuses()))
@@ -566,7 +568,7 @@ func createServer(staticFS fs.FS, cfg serverConfig) *appServer {
 		r.Post("/run", publishHandler.Run)
 
 		if cfg.settings != nil {
-			sh := &handler.SettingsHandler{Store: cfg.settings}
+			sh := &handler.SettingsHandler{Store: cfg.settings, Owners: owners}
 			r.Get("/settings", sh.All)
 			r.Put("/settings/{key}", sh.Put)
 			r.Delete("/settings/{key}", sh.Delete)
@@ -649,6 +651,7 @@ func createServer(staticFS fs.FS, cfg serverConfig) *appServer {
 	// Saved connections open after the features attached their hooks.
 	if cfg.settings != nil && cfg.autoConnect {
 		go autoConnectSaved(cfg.settings, cfg.reopen, func(c connection.Config) error {
+			tee.Claim(c.ID, connection.Scrub(c.Name, append([]string{c.Name}, c.Servers...)), nil)
 			if _, err := store.Connect(c); err != nil {
 				return err
 			}

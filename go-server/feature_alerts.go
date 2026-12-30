@@ -15,6 +15,7 @@ import (
 	"nats-explorer/internal/filter"
 	"nats-explorer/internal/handler"
 	"nats-explorer/internal/message"
+	"nats-explorer/internal/ws"
 )
 
 // alertsEvent pushes the active alerts and the changes since the last push
@@ -42,23 +43,46 @@ func visibleEvents(d *deps, req *http.Request, list []alerts.Event) []alerts.Eve
 	out := make([]alerts.Event, 0, len(list))
 	for _, e := range list {
 		if handler.MayUse(d.store, req, e.ConnID) {
-			out = append(out, e)
+			out = append(out, shownEvent(e, auth.FromContext(req.Context()).RunsServer()))
 		}
 	}
 	return out
 }
 
-// ScopeFor narrows the alerts to the connections a tab may see.
-func (e alertsEvent) ScopeFor(allow func(string) bool) interface{} {
+// shownEvent leaves out why a notification failed for who may not change the
+// rules: the reason names where it was sent.
+func shownEvent(e alerts.Event, runsServer bool) alerts.Event {
+	if e.WebhookError != "" && !runsServer {
+		e.WebhookError = "the notification could not be sent"
+	}
+	return e
+}
+
+// shownRules are the rules without where they send to, for who may not
+// change them: whoever has the URL of a webhook can post to it.
+func shownRules(req *http.Request, rules []alerts.Rule) []alerts.Rule {
+	if auth.FromContext(req.Context()).RunsServer() {
+		return rules
+	}
+	out := make([]alerts.Rule, len(rules))
+	for i, r := range rules {
+		r.Webhook, r.WebhookFormat, r.Email = "", "", ""
+		out[i] = r
+	}
+	return out
+}
+
+// ScopeFor narrows the alerts to what a tab may see.
+func (e alertsEvent) ScopeFor(r ws.Rights) interface{} {
 	out := alertsEvent{Type: e.Type, Active: []alerts.Alert{}}
 	for _, a := range e.Active {
-		if allow(a.ConnID) {
+		if r.MaySee(a.ConnID) {
 			out.Active = append(out.Active, a)
 		}
 	}
 	for _, ev := range e.Events {
-		if allow(ev.ConnID) {
-			out.Events = append(out.Events, ev)
+		if r.MaySee(ev.ConnID) {
+			out.Events = append(out.Events, shownEvent(ev, r.RunsServer))
 		}
 	}
 	return out
@@ -67,7 +91,7 @@ func (e alertsEvent) ScopeFor(allow func(string) bool) interface{} {
 // alertsKey is where the rules live in the settings store, maintenanceKey
 // where the maintenance windows do.
 const (
-	alertsKey      = "ne.alerts.v1"
+	alertsKey      = alerts.SettingsKey
 	maintenanceKey = "ne.alerts.maintenance.v1"
 )
 
@@ -129,11 +153,23 @@ func init() {
 				return true
 			}
 
+			// Rules and maintenance windows hold for every connection: a rule
+			// sends what it matches on any of them to its webhook.
+			all := r.With(func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+					if !auth.FromContext(req.Context()).RunsServer() {
+						featureError(w, http.StatusForbidden, "this account may not change what holds for every connection")
+						return
+					}
+					next.ServeHTTP(w, req)
+				})
+			})
+
 			r.Get("/alerts", func(w http.ResponseWriter, req *http.Request) {
 				featureJSON(w, map[string]interface{}{"active": visibleAlerts(d, req, engine.Active())})
 			})
 			r.Get("/alerts/rules", func(w http.ResponseWriter, req *http.Request) {
-				featureJSON(w, map[string]interface{}{"rules": engine.Rules()})
+				featureJSON(w, map[string]interface{}{"rules": shownRules(req, engine.Rules())})
 			})
 			r.Get("/alerts/events", func(w http.ResponseWriter, req *http.Request) {
 				limit := alertsEventLimit
@@ -143,7 +179,7 @@ func init() {
 				featureJSON(w, map[string]interface{}{"events": visibleEvents(d, req, engine.Events(limit))})
 			})
 
-			r.Put("/alerts/rules", func(w http.ResponseWriter, req *http.Request) {
+			all.Put("/alerts/rules", func(w http.ResponseWriter, req *http.Request) {
 				var body []alerts.Rule
 				if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<20)).Decode(&body); err != nil {
 					featureError(w, http.StatusBadRequest, "invalid JSON body")
@@ -155,7 +191,7 @@ func init() {
 				featureJSON(w, map[string]interface{}{"rules": engine.Rules()})
 			})
 
-			r.Put("/alerts/rules/{id}", func(w http.ResponseWriter, req *http.Request) {
+			all.Put("/alerts/rules/{id}", func(w http.ResponseWriter, req *http.Request) {
 				id := chi.URLParam(req, "id")
 				var rule alerts.Rule
 				if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<20)).Decode(&rule); err != nil {
@@ -181,7 +217,7 @@ func init() {
 				featureJSON(w, rule)
 			})
 
-			r.Delete("/alerts/rules/{id}", func(w http.ResponseWriter, req *http.Request) {
+			all.Delete("/alerts/rules/{id}", func(w http.ResponseWriter, req *http.Request) {
 				id := chi.URLParam(req, "id")
 				rules := engine.Rules()
 				out := rules[:0]
@@ -231,7 +267,7 @@ func init() {
 			r.Get("/alerts/maintenance", func(w http.ResponseWriter, req *http.Request) {
 				featureJSON(w, map[string]interface{}{"windows": engine.Maintenance()})
 			})
-			r.Put("/alerts/maintenance", func(w http.ResponseWriter, req *http.Request) {
+			all.Put("/alerts/maintenance", func(w http.ResponseWriter, req *http.Request) {
 				var body []alerts.Maintenance
 				if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, 1<<20)).Decode(&body); err != nil {
 					featureError(w, http.StatusBadRequest, "invalid JSON body")

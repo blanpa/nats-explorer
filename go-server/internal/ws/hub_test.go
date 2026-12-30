@@ -23,7 +23,7 @@ func newTestServer(t *testing.T, hub *Hub) (*httptest.Server, string) {
 		if err != nil {
 			return
 		}
-		hub.AddClient(c, r.URL.Query().Get("enc") == "msgpack")
+		hub.AddClient(c, r.URL.Query().Get("enc") == "msgpack", Rights{})
 	}))
 	t.Cleanup(srv.Close)
 	return srv, "ws" + strings.TrimPrefix(srv.URL, "http")

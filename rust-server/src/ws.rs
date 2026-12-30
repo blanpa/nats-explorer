@@ -23,16 +23,23 @@ const SEND_BUFFER: usize = 512;
 /// Whether a tab may see a connection; None sees all.
 pub type Allow = Option<Arc<dyn Fn(&str) -> bool + Send + Sync>>;
 
+/// What the caller's identity gives a tab.
+pub struct Rights {
+    pub allow: Allow,
+    /// See `Identity::runs_server`.
+    pub runs_server: bool,
+}
+
 pub struct Client {
     pub id: u64,
     pub binary: bool,
-    pub allow: Allow,
+    pub rights: Rights,
     send: mpsc::Sender<Message>,
 }
 
 impl Client {
     pub fn may_see(&self, conn: &str) -> bool {
-        self.allow.as_ref().is_none_or(|f| f(conn))
+        self.rights.allow.as_ref().is_none_or(|f| f(conn))
     }
 
     fn push(&self, m: Message) {
@@ -67,14 +74,14 @@ impl Hub {
         &self,
         socket: WebSocket,
         binary: bool,
-        allow: Allow,
+        rights: Rights,
         hello: impl FnOnce(&Arc<Client>),
     ) {
         let (tx, mut rx) = mpsc::channel(SEND_BUFFER);
         let client = Arc::new(Client {
             id: self.next_id.fetch_add(1, Relaxed) + 1,
             binary,
-            allow,
+            rights,
             send: tx,
         });
         self.clients.write().insert(client.id, client.clone());

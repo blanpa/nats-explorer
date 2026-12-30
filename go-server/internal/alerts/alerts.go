@@ -22,6 +22,9 @@ import (
 	"nats-explorer/internal/subject"
 )
 
+// SettingsKey is where the rules are saved.
+const SettingsKey = "ne.alerts.v1"
+
 // Rule is one alert definition.
 type Rule struct {
 	ID      string `json:"id"`

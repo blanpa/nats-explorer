@@ -13,17 +13,19 @@ use serde_json::json;
 use tokio::task::block_in_place;
 
 use super::{Alert, Engine, Event, Maintenance, Rule};
+use crate::auth::Identity;
 use crate::filter;
 use crate::history::db::{Page, Scope};
 use crate::http::{
-    ApiError, ApiResult, Body, Caller, List, Params, bad_request, json as answer, not_found,
+    ApiError, ApiResult, Body, Caller, List, Params, bad_request, error, json as answer, not_found,
 };
 use crate::message::NatsMessage;
 use crate::server::App;
 use crate::settings::Settings;
 use crate::subject;
+use crate::ws::Client;
 
-const RULES_KEY: &str = "ne.alerts.v1";
+pub const RULES_KEY: &str = "ne.alerts.v1";
 const MAINTENANCE_KEY: &str = "ne.alerts.maintenance.v1";
 
 /// How many recorded messages a rule is tried on per connection. A pattern
@@ -43,21 +45,43 @@ pub struct Push {
 }
 
 impl Push {
-    pub fn new(active: &[Alert], events: &[Event], allow: impl Fn(&str) -> bool) -> Self {
+    pub fn new(active: &[Alert], events: &[Event], client: &Client) -> Self {
         Push {
             kind: "alerts",
             active: active
                 .iter()
-                .filter(|a| allow(&a.conn_id))
+                .filter(|a| client.may_see(&a.conn_id))
                 .cloned()
                 .collect(),
             events: events
                 .iter()
-                .filter(|e| allow(&e.conn_id))
+                .filter(|e| client.may_see(&e.conn_id))
                 .cloned()
+                .map(|e| shown_event(e, client.rights.runs_server))
                 .collect(),
         }
     }
+}
+
+/// An event without why its notification failed, for who may not change the
+/// rules: the reason names where it was sent.
+fn shown_event(mut e: Event, runs_server: bool) -> Event {
+    if !e.webhook_error.is_empty() && !runs_server {
+        e.webhook_error = "the notification could not be sent".into();
+    }
+    e
+}
+
+/// Rules and maintenance windows hold for every connection: a rule sends what
+/// it matches on any of them to its webhook.
+fn for_every_connection(id: &Identity) -> ApiResult<()> {
+    if id.runs_server() {
+        return Ok(());
+    }
+    error(
+        StatusCode::FORBIDDEN,
+        "this account may not change what holds for every connection",
+    )
 }
 
 /// Takes over the rules and windows of the last run.
@@ -99,23 +123,44 @@ pub async fn active(State(app): State<Arc<App>>, Caller(id): Caller) -> ApiResul
 pub async fn events(State(app): State<Arc<App>>, Caller(id): Caller, q: Params) -> ApiResult {
     let mut events = app.alerts.events(q.limit("limit", 200, 1000));
     events.retain(|e| app.allows(&id, &e.conn_id));
+    let events: Vec<_> = events
+        .into_iter()
+        .map(|e| shown_event(e, id.runs_server()))
+        .collect();
     answer(json!({ "events": events }))
 }
 
-pub async fn rules(State(app): State<Arc<App>>) -> ApiResult {
-    answer(json!({ "rules": app.alerts.rules() }))
+/// Where a rule sends to is only for who may change it: whoever has the URL of
+/// a webhook can post to it.
+pub async fn rules(State(app): State<Arc<App>>, Caller(id): Caller) -> ApiResult {
+    let mut rules = app.alerts.rules();
+    if !id.runs_server() {
+        for r in &mut rules {
+            r.webhook.clear();
+            r.webhook_format.clear();
+            r.email.clear();
+        }
+    }
+    answer(json!({ "rules": rules }))
 }
 
-pub async fn put_rules(state: State<Arc<App>>, List(rules): List<Rule>) -> ApiResult {
+pub async fn put_rules(
+    state: State<Arc<App>>,
+    Caller(id): Caller,
+    List(rules): List<Rule>,
+) -> ApiResult {
+    for_every_connection(&id)?;
     set_rules(&state, rules)?;
-    self::rules(state).await
+    self::rules(state, Caller(id)).await
 }
 
 pub async fn put_rule(
     State(app): State<Arc<App>>,
+    Caller(caller): Caller,
     Path(id): Path<String>,
     Body(mut rule): Body<Rule>,
 ) -> ApiResult {
+    for_every_connection(&caller)?;
     rule.id = id;
     let mut rules = app.alerts.rules();
     match rules.iter_mut().find(|r| r.id == rule.id) {
@@ -126,7 +171,12 @@ pub async fn put_rule(
     answer(rule)
 }
 
-pub async fn delete_rule(State(app): State<Arc<App>>, Path(id): Path<String>) -> ApiResult {
+pub async fn delete_rule(
+    State(app): State<Arc<App>>,
+    Caller(caller): Caller,
+    Path(id): Path<String>,
+) -> ApiResult {
+    for_every_connection(&caller)?;
     let mut rules = app.alerts.rules();
     let before = rules.len();
     rules.retain(|r| r.id != id);
@@ -161,7 +211,12 @@ pub async fn maintenance(State(app): State<Arc<App>>) -> ApiResult {
     answer(json!({ "windows": app.alerts.maintenance() }))
 }
 
-pub async fn put_maintenance(state: State<Arc<App>>, List(list): List<Maintenance>) -> ApiResult {
+pub async fn put_maintenance(
+    state: State<Arc<App>>,
+    Caller(id): Caller,
+    List(list): List<Maintenance>,
+) -> ApiResult {
+    for_every_connection(&id)?;
     state.alerts.set_maintenance(list).map_err(bad_request)?;
     save(&state, MAINTENANCE_KEY, state.alerts.maintenance());
     state.alerts.flush();

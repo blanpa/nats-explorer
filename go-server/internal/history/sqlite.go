@@ -125,7 +125,11 @@ func OpenDB(path string, retention time.Duration) (*DB, error) {
 			headers TEXT
 		);
 		CREATE INDEX IF NOT EXISTS messages_subject_ts ON messages (conn, subject, ts);
-		CREATE INDEX IF NOT EXISTS messages_ts ON messages (ts);`); err != nil {
+		CREATE INDEX IF NOT EXISTS messages_ts ON messages (ts);
+		CREATE TABLE IF NOT EXISTS connections (
+			conn TEXT PRIMARY KEY,
+			name TEXT NOT NULL
+		) WITHOUT ROWID;`); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -720,18 +724,17 @@ type Tee struct {
 	// memory store is never filtered: the live feed and the tree have to
 	// show what actually arrives, whatever is kept on disk.
 	persist atomic.Pointer[filter.Program]
+
+	ownerMu sync.Mutex
+	owners  map[string]string
 }
 
 // NewTee wraps a memory store; without a database it behaves like one.
-func NewTee(mem *MemStore) *Tee { return &Tee{MemStore: mem} }
+func NewTee(mem *MemStore) *Tee { return &Tee{MemStore: mem, owners: map[string]string{}} }
 
 // DB returns the database messages are copied to, or nil when the history
 // is memory-only.
 func (t *Tee) DB() *DB { return t.db.Load() }
-
-// SetDB installs db (nil detaches) and returns what was there before. The
-// caller closes the old one.
-func (t *Tee) SetDB(db *DB) *DB { return t.db.Swap(db) }
 
 func (t *Tee) Append(connID string, rec *message.Record) {
 	t.MemStore.Append(connID, rec)

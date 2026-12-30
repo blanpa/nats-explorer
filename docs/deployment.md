@@ -120,13 +120,15 @@ server {
 }
 ```
 
-The `Upgrade` and `Connection` headers are required for the websocket.
+The `Upgrade` and `Connection` headers are required for the websocket. The audit log writes the address in `X-Real-IP`, or else the last one in `X-Forwarded-For`, together with the proxy's own. Let the proxy set `X-Real-IP` as above: one it passes on unchanged is whatever the client wrote.
 
 ### Caddy
 
 ```
 nats-explorer.example.com {
-    reverse_proxy localhost:3002
+    reverse_proxy localhost:3002 {
+        header_up X-Real-IP {remote_host}
+    }
 }
 ```
 
@@ -144,6 +146,7 @@ location /nats/ {
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
     proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
 }
 ```
 

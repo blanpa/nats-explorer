@@ -5,7 +5,7 @@ import type { Alert, AlertRule, AlertSeverity, AlertState, MaintenanceWindow } f
 import { errorMessage } from '../../lib/api';
 import { newAlertRule } from '../../lib/api.alerts';
 import { describeMute, describeRule } from '../../lib/alerts';
-import { useCanWrite } from '../../lib/auth';
+import { useCanWrite, useRunsServer } from '../../lib/auth';
 import { cn, formatDateTime, formatTime, uuid } from '../../lib/utils';
 import { useStore } from '../../store';
 import { describeEvent, useAlerts } from '../../store/alerts';
@@ -175,6 +175,8 @@ export default function AlertsView() {
   const revealSubject = useStore(s => s.revealSubject);
   const setModule = useStore(s => s.setModule);
   const canWrite = useCanWrite();
+  // Rules and maintenance windows hold for every connection.
+  const canEdit = useRunsServer();
   const [editing, setEditing] = useState<AlertRule | null>(null);
   const [addingWindow, setAddingWindow] = useState(false);
 
@@ -246,7 +248,7 @@ export default function AlertsView() {
       <PaneHeader
         title="Alerts"
         actions={
-          canWrite && (
+          canEdit && (
             <Button size="xs" icon={<Plus size={12} />} onClick={() => setEditing(newAlertRule())}>
               New rule
             </Button>
@@ -287,7 +289,7 @@ export default function AlertsView() {
                 title="No rules yet"
                 description="A rule watches a subject pattern for an expression that holds, for silence, for too few or too many messages, for a threshold over a window, or for a value that stopped changing."
                 action={
-                  canWrite && (
+                  canEdit && (
                     <Button icon={<Plus size={13} />} onClick={() => setEditing(newAlertRule())}>
                       New rule
                     </Button>
@@ -330,7 +332,7 @@ export default function AlertsView() {
                           </td>
                           <td className="num">{firing || <span className="text-faint">0</span>}</td>
                           <td className="whitespace-nowrap text-right">
-                            {canWrite && (
+                            {canEdit && (
                               <>
                                 <DropdownMenu.Root>
                                   <DropdownMenu.Trigger asChild>
@@ -380,7 +382,7 @@ export default function AlertsView() {
           <div>
             <SectionTitle
               actions={
-                canWrite &&
+                canEdit &&
                 !addingWindow && (
                   <Button size="xs" icon={<Plus size={12} />} onClick={() => setAddingWindow(true)}>
                     New window
@@ -410,7 +412,7 @@ export default function AlertsView() {
                         {formatDateTime(w.from)} – {formatDateTime(w.to)}
                       </span>
                       <span className="font-mono text-xs text-muted truncate ml-auto">{w.patterns?.length ? w.patterns.join(', ') : 'every subject'}</span>
-                      {canWrite && (
+                      {canEdit && (
                         <IconButton label="Remove window" size="xs" onClick={() => removeWindow(w)}>
                           <Trash2 size={12} className="text-danger" />
                         </IconButton>

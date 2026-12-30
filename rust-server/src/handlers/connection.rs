@@ -4,14 +4,17 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
 use axum::extract::{Path, State};
+use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::task::block_in_place;
 
 use super::jetstream::Js;
 use crate::connection::{Config, redact_url, round_trip, scrub};
 use crate::http::{
-    ApiResult, Body, Caller, Params, bad_gateway, bad_request, json as answer, not_found, success,
+    ApiResult, Body, Caller, Params, bad_gateway, bad_request, error, internal, json as answer,
+    not_found, success,
 };
 use crate::server::App;
 
@@ -59,7 +62,11 @@ fn normalize_subjects(list: &[String]) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-pub async fn connect(State(app): State<Arc<App>>, Body(mut cfg): Body<Config>) -> ApiResult {
+pub async fn connect(
+    State(app): State<Arc<App>>,
+    Caller(caller): Caller,
+    Body(mut cfg): Body<Config>,
+) -> ApiResult {
     if cfg.id.is_empty() {
         cfg.id = hex::encode(rand::random::<[u8; 16]>());
     }
@@ -70,6 +77,14 @@ pub async fn connect(State(app): State<Arc<App>>, Body(mut cfg): Body<Config>) -
     let name = std::slice::from_ref(&cfg.name);
     cfg.name = scrub(&cfg.name, &[name, &cfg.servers].concat());
     let id = cfg.id.clone();
+    if !block_in_place(|| app.take(&caller, &id, &cfg.name)).map_err(internal)? {
+        return error(
+            StatusCode::FORBIDDEN,
+            format!(
+                "this account may not open a connection with the id {id}: it belongs to another one"
+            ),
+        );
+    }
     if app.store.get(&id).is_some() {
         app.disconnected(&id).await;
     }

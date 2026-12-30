@@ -131,21 +131,28 @@ fn skip(path: &str) -> bool {
         .is_some_and(|key| !key.contains("connections") && !key.contains("alerts"))
 }
 
-/// The client's address, as the proxy in front reports it.
+/// Who sent a request. A proxy in front says it in a header, but so can anyone
+/// who reaches the server directly: the address the request really came from
+/// stays beside it.
 fn client_ip(headers: &HeaderMap, peer: Option<&ConnectInfo<SocketAddr>>) -> String {
-    ["true-client-ip", "x-real-ip", "x-forwarded-for"]
-        .iter()
-        .find_map(|h| {
-            header(headers, h)
-                .split(',')
-                .next()?
-                .trim()
-                .parse::<IpAddr>()
-                .ok()
-        })
-        .or(peer.map(|p| p.0.ip()))
-        .map(|ip| ip.to_canonical().to_string())
-        .unwrap_or_default()
+    let peer = peer.map(|p| p.0.ip().to_canonical().to_string());
+    let peer = peer.unwrap_or_default();
+    let told = match header(headers, "x-real-ip") {
+        // The nearest proxy appends; what is before it came with the request.
+        "" => headers
+            .get_all("x-forwarded-for")
+            .iter()
+            .next_back()
+            .and_then(|v| v.to_str().ok()?.rsplit(',').next())
+            .unwrap_or(""),
+        ip => ip,
+    };
+    match told.trim().parse::<IpAddr>() {
+        Ok(ip) if ip.to_canonical().to_string() != peer => {
+            format!("{} (via {peer})", ip.to_canonical())
+        }
+        _ => peer,
+    }
 }
 
 pub async fn record(
@@ -265,4 +272,29 @@ fn summarize(path: &str, conn: &str, body: &[u8]) -> (String, String) {
         summary = rest.to_string();
     }
     (conn, summary)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_address_a_request_came_from_stays() {
+        let peer = ConnectInfo(SocketAddr::from(([10, 0, 0, 5], 4711)));
+        let ip = |name: &'static str, value: &str| {
+            let mut h = HeaderMap::new();
+            h.insert(name, value.parse().unwrap());
+            client_ip(&h, Some(&peer))
+        };
+        assert_eq!(ip("accept", "x"), "10.0.0.5");
+        assert_eq!(ip("x-real-ip", "1.2.3.4"), "1.2.3.4 (via 10.0.0.5)");
+        assert_eq!(
+            ip("x-forwarded-for", "6.6.6.6, 1.2.3.4"),
+            "1.2.3.4 (via 10.0.0.5)"
+        );
+        for untold in ["nonsense", "10.0.0.5"] {
+            assert_eq!(ip("x-real-ip", untold), "10.0.0.5");
+        }
+        assert_eq!(ip("true-client-ip", "1.2.3.4"), "10.0.0.5");
+    }
 }

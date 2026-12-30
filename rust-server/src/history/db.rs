@@ -12,9 +12,10 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use parking_lot::Mutex;
-use rusqlite::{Connection, Row, ToSql, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, Row, ToSql, params, params_from_iter};
 use serde::Serialize;
 
+use super::owner::Owner;
 use crate::godur;
 use crate::message::{Headers, Kind, NatsMessage, Record, now_ms};
 
@@ -172,7 +173,11 @@ fn ensure_schema(c: &Connection) -> rusqlite::Result<()> {
             count   INTEGER NOT NULL,
             PRIMARY KEY (conn, subject, field, minute)
         ) WITHOUT ROWID;
-        CREATE INDEX IF NOT EXISTS rollups_minute ON rollups (minute);",
+        CREATE INDEX IF NOT EXISTS rollups_minute ON rollups (minute);
+        CREATE TABLE IF NOT EXISTS connections (
+            conn TEXT PRIMARY KEY,
+            name TEXT NOT NULL
+        ) WITHOUT ROWID;",
     )?;
     let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version < FTS_SCHEMA_VERSION {
@@ -262,6 +267,27 @@ impl Db {
             s.queued.fetch_sub(size, Relaxed);
             s.dropped.fetch_add(1, Relaxed);
         }
+    }
+
+    pub fn owner(&self, conn: &str) -> rusqlite::Result<Owner> {
+        self.with(|c| {
+            let name = c
+                .query_row("SELECT name FROM connections WHERE conn = ?", [conn], |r| {
+                    r.get(0)
+                })
+                .optional()?;
+            if let Some(name) = name {
+                return Ok(Owner::Name(name));
+            }
+            let recorded = "SELECT EXISTS (SELECT 1 FROM messages WHERE conn = ?)";
+            c.query_row(recorded, [conn], |r| r.get(0))
+                .map(|any| if any { Owner::Unnamed } else { Owner::Nobody })
+        })
+    }
+
+    pub fn save_owner(&self, conn: &str, name: &str) -> rusqlite::Result<()> {
+        let sql = "INSERT OR REPLACE INTO connections (conn, name) VALUES (?, ?)";
+        self.with(|c| c.execute(sql, [conn, name]).map(drop))
     }
 
     pub fn count_filtered(&self) {

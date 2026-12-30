@@ -4,6 +4,7 @@ import (
 	"nats-explorer/internal/connection"
 	"nats-explorer/internal/message"
 	"nats-explorer/internal/subscription"
+	"nats-explorer/internal/ws"
 )
 
 // Websocket events sent to the browser. The JSON tags are the wire format
@@ -47,10 +48,10 @@ func (e statsEvent) ConnScope() string        { return e.ConnID }
 func (e subjectTreeEvent) ConnScope() string  { return e.ConnID }
 
 // ScopeFor narrows the connection list to what a tab may see.
-func (e connectionsEvent) ScopeFor(allow func(string) bool) interface{} {
+func (e connectionsEvent) ScopeFor(r ws.Rights) interface{} {
 	out := connectionsEvent{Type: e.Type, Data: make([]connection.Status, 0, len(e.Data))}
 	for _, st := range e.Data {
-		if allow(st.ID) {
+		if r.MaySee(st.ID) {
 			out.Data = append(out.Data, st)
 		}
 	}

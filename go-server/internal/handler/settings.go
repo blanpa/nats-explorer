@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"nats-explorer/internal/alerts"
 	"nats-explorer/internal/auth"
 	"nats-explorer/internal/connection"
 	"nats-explorer/internal/history"
@@ -16,7 +17,8 @@ import (
 // SettingsHandler exposes the file-backed settings store (desktop app or
 // STORAGE_DIR). The browser mirrors these entries into its local storage.
 type SettingsHandler struct {
-	Store *settings.Store
+	Store  *settings.Store
+	Owners Owners
 }
 
 // serverOwned are the entries that are not the browser's: the sessions and
@@ -57,7 +59,8 @@ func (h *SettingsHandler) All(w http.ResponseWriter, r *http.Request) {
 		entries[settings.ConnectionsKey], _ = json.Marshal(mine)
 	}
 	for key := range entries {
-		if serverOwned(key) {
+		// The rules name where alerts are sent, and a webhook URL is a key.
+		if serverOwned(key) || key == alerts.SettingsKey && !id.RunsServer() {
 			delete(entries, key)
 		}
 	}
@@ -161,7 +164,13 @@ func (h *SettingsHandler) narrowed(id auth.Identity, raw json.RawMessage) (json.
 		if ambiguous(c) {
 			return nil, errors.New("a connection needs an id, and only one")
 		}
-		if connID, _ := saved(c); taken[connID] {
+		connID, _ := saved(c)
+		// Connecting at start opens it without asking who saved it.
+		free, err := h.Owners.MayTake(id, connID)
+		if err != nil {
+			return nil, err
+		}
+		if taken[connID] || !free {
 			return nil, errors.New("this account may not replace that connection")
 		}
 	}
