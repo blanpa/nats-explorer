@@ -14,7 +14,7 @@ nav_order: 6
 - **Bun** 1.2+ (package manager and script runner; the tools run on Bun, Node.js is not required)
 - **Rust** 1.91+ and a C compiler, only for `rust-server/`; its desktop app needs the same two packages on Linux, and Node for the Tauri CLI on Windows and macOS
 - **Docker** (dev NATS server, Linux desktop builder image)
-- For desktop builds: the Wails CLI (`go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0`) and, on Linux, `libgtk-3-dev libwebkit2gtk-4.1-dev`
+- For desktop builds: the Wails CLI (`go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0`) and, on Linux, `libgtk-3-dev libwebkit2gtk-4.1-dev`
 
 ---
 

@@ -11,7 +11,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 ARG GO_VERSION=1.26.0
 RUN curl -fsSL https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz | tar -C /usr/local -xz
 ENV PATH=/usr/local/go/bin:/root/go/bin:$PATH
-RUN go install github.com/wailsapp/wails/v2/cmd/wails@v2.11.0
+RUN go install github.com/wailsapp/wails/v2/cmd/wails@v2.13.0
 # For the app in Rust (scripts/build-desktop-rust.sh).
 ARG RUST_VERSION=1.98.0
 ENV RUSTUP_HOME=/usr/local/rustup PATH=/usr/local/cargo/bin:$PATH
