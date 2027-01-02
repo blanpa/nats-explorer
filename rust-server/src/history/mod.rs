@@ -127,6 +127,11 @@ impl Shard {
             self.count -= 1;
             self.bytes -= e.size;
         }
+        // A subject without messages is forgotten, or subjects that are used
+        // once would pile up outside the budget.
+        if buf.is_empty() {
+            ch.subjects.remove(&r.subject);
+        }
     }
 
     /// Forgets the subjects of a connection `gone` selects and names them.
@@ -463,6 +468,17 @@ mod tests {
         for (i, (s, p)) in items.iter().enumerate() {
             h.append(&conn, test_record(s, p, i as u64 + 1, 1000 + i as i64));
         }
+    }
+
+    #[test]
+    fn evicted_subjects_are_forgotten() {
+        let h = History::with_shards(64 << 10, 0, 1);
+        let names: Vec<_> = (0..5000).map(|i| format!("once.{i}")).collect();
+        let items: Vec<_> = names.iter().map(|n| (n.as_str(), "x")).collect();
+        fill(&h, "c", &items);
+        let st = h.stats("c");
+        assert!(st.messages > 0 && st.messages < 5000);
+        assert_eq!(st.subjects, st.messages);
     }
 
     #[test]

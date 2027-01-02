@@ -53,6 +53,10 @@ func (m *Manager) restoreSubjects(patterns []*patternStat) {
 	defer m.mu.Unlock()
 	var restored int64
 	for _, rs := range recorded {
+		// Recorded by a version that still took them for traffic.
+		if oneTimeSubject(rs.Subject) {
+			continue
+		}
 		covered := false
 		for _, p := range patterns {
 			if matchSubject(p.pattern, rs.Subject) {

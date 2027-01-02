@@ -41,6 +41,10 @@ const MAX_BYTES_PER_CLIENT: usize = 2 << 20;
 const BATCH_INTERVAL: Duration = Duration::from_millis(100);
 const TREE_INTERVAL: Duration = Duration::from_millis(500);
 const STATS_INTERVAL: Duration = Duration::from_secs(1);
+/// How often idle inboxes leave the tree, and how long one has to be silent
+/// for that.
+const INBOX_PRUNE_INTERVAL: Duration = Duration::from_secs(60);
+const INBOX_IDLE: Duration = Duration::from_secs(600);
 /// How many one-second counts the reported rate averages.
 const RATE_SAMPLES: usize = 3;
 const SHARD_QUEUE: usize = 8192;
@@ -386,6 +390,10 @@ impl Manager {
             m.tick();
             STATS_INTERVAL
         });
+        self.spawn_loop(&stop, INBOX_PRUNE_INTERVAL, |m| {
+            m.prune_inboxes(now_ms());
+            INBOX_PRUNE_INTERVAL
+        });
         Ok(())
     }
 
@@ -524,6 +532,10 @@ impl Manager {
         };
         let mut c = self.control.lock();
         for r in recorded {
+            // Recorded by a version that still took them for traffic.
+            if one_time_subject(&r.subject) {
+                continue;
+            }
             let covering: Vec<_> = patterns
                 .iter()
                 .filter(|p| matches(&p.pattern, &r.subject))
@@ -804,6 +816,22 @@ impl Manager {
         self.emit_tree();
     }
 
+    /// Takes inboxes that fell silent out of the tree. A client may use a new
+    /// one for every request, so they would only ever accumulate. What was
+    /// received on them stays in the history.
+    fn prune_inboxes(&self, now: i64) {
+        let oldest = now - INBOX_IDLE.as_millis() as i64;
+        let mut idle = Vec::new();
+        for sh in &self.shards {
+            let sh = sh.lock();
+            let silent = sh.subjects.iter().filter(|(s, st)| {
+                s.starts_with("_INBOX.") && st.last.as_ref().is_none_or(|r| r.timestamp < oldest)
+            });
+            idle.extend(silent.map(|(s, _)| s.to_string()));
+        }
+        self.forget(&idle);
+    }
+
     /// Empties the tree and the counters per subject, as if the connection had
     /// just been opened. The subscriptions stay.
     pub fn forget_all(&self) {
@@ -841,13 +869,24 @@ fn tree_interval(subjects: usize) -> Duration {
 /// - the server's control messages to an inbox: a status and no payload;
 /// - replies to the explorer's own requests, on its inbox prefix;
 /// - the explorer's own calls into the system's subjects, which are answered
-///   on that inbox. What it publishes to an ordinary subject is traffic.
+///   on that inbox. What it publishes to an ordinary subject is traffic;
+/// - acknowledgements and the answers to a server's own MQTT calls, see
+///   [`one_time_subject`].
 fn own_traffic(msg: &async_nats::Message, inbox: &str) -> bool {
     let reply = msg.reply.as_deref().unwrap_or("");
     reply.starts_with("$JS.ACK.")
+        || one_time_subject(&msg.subject)
         || (msg.payload.is_empty() && msg.status.is_some())
         || msg.subject.starts_with(inbox)
         || (msg.subject.starts_with('$') && reply.starts_with(inbox))
+}
+
+/// Tells the subjects the server makes up for a single message: the
+/// acknowledgement of a delivery, which names that delivery, and the answer to
+/// a JetStream call of its MQTT side. One MQTT message with QoS 1 leaves
+/// several of them, and none is ever seen again.
+fn one_time_subject(subject: &str) -> bool {
+    subject.starts_with("$JS.ACK.") || subject.starts_with("$MQTT.JSA.")
 }
 
 #[cfg(test)]
@@ -914,6 +953,20 @@ mod tests {
         assert_eq!(m.stats().history.messages, 0);
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn idle_inboxes_leave_the_tree() {
+        let (m, _) = manager();
+        m.start(None, "", &[">".into()]).await.unwrap();
+        m.ingest(vec![msg("_INBOX.a.1", "1"), msg("plant.temp", "2")]);
+        m.prune_inboxes(now_ms());
+        assert_eq!(m.stats().subjects, 2);
+        m.prune_inboxes(now_ms() + INBOX_IDLE.as_millis() as i64 + 1000);
+        let st = m.stats();
+        assert_eq!((st.subjects, st.history.messages), (1, 2));
+        assert_eq!(m.find_subjects("", 10), ["plant.temp"]);
+        m.stop().await;
+    }
+
     #[test]
     fn budgets() {
         let mut f = FeedState {
@@ -953,6 +1006,9 @@ mod tests {
             (m("$JS.API.INFO", "_INBOX.me.1", "", false), true),
             (m("$JS.API.INFO", "_INBOX.other.1", "", false), false),
             (m("orders", "_INBOX.me.1", "x", false), false),
+            (m("$JS.ACK.S.C.1.2.3.4.0", "", "", false), true),
+            (m("$MQTT.JSA.srv.MS.abc", "", "{}", false), true),
+            (m("$MQTT.msgs.plant.temp", "", "21", false), false),
         ] {
             assert_eq!(own_traffic(&msg, "_INBOX.me."), own, "{}", msg.subject);
         }

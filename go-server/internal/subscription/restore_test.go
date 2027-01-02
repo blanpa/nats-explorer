@@ -174,3 +174,34 @@ func TestManagerWithoutDatabaseStartsEmpty(t *testing.T) {
 		t.Fatalf("subjects = %d, want 0", got)
 	}
 }
+
+// One-time subjects an older version recorded stay out of the tree, and
+// inboxes leave it once they have been silent for a while.
+func TestOneTimeSubjectsStayOut(t *testing.T) {
+	ns := startNATS(t)
+	nc, err := nats.Connect(ns.ClientURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	m := NewManager("c")
+	m.History = teeWith(t, "c", map[string]int{"plant.temp": 2, "$JS.ACK.S.c.1.1.1.1.0": 1, "$MQTT.JSA.srv.MS.a": 1, "_INBOX.x.1": 1})
+	if err := m.Start(nc, []string{">"}); err != nil {
+		t.Fatal(err)
+	}
+	defer m.Stop()
+	if n := m.GetStats().Subjects; n != 2 {
+		t.Fatalf("restored %d subjects, want plant.temp and the inbox", n)
+	}
+	m.pruneInboxes(time.Now())
+	if n := m.GetStats().Subjects; n != 2 {
+		t.Fatalf("%d subjects, a fresh inbox was pruned", n)
+	}
+	m.pruneInboxes(time.Now().Add(inboxIdle + time.Minute))
+	if n := m.GetStats().Subjects; n != 1 {
+		t.Fatalf("%d subjects after the inbox went idle, want 1", n)
+	}
+	if treeCounts(m)["plant.temp"] != 2 {
+		t.Fatal("plant.temp lost its count")
+	}
+}

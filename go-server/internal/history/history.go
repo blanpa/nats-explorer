@@ -210,6 +210,11 @@ func (s *MemStore) Append(connID string, rec *message.Record) {
 		if old.buf.popHead() != old {
 			panic("history: global FIFO out of step with subject FIFO")
 		}
+		// A subject without messages is forgotten, or subjects that are used
+		// once would pile up outside the budget.
+		if old.buf.len() == 0 {
+			delete(old.conn.subjects, old.rec.Subject)
+		}
 		sh.kill(old)
 	}
 	if sh.fifoHead > 4096 && sh.fifoHead > len(sh.fifo)/2 {

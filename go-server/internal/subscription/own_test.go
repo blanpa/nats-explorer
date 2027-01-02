@@ -23,6 +23,9 @@ func TestOwnTraffic(t *testing.T) {
 		{"a request someone else makes", nats.Msg{Subject: "$JS.API.STREAM.INFO.ORDERS", Reply: "_INBOX.other.1"}, false},
 		{"a reply to someone else", nats.Msg{Subject: "_INBOX.other.1", Data: []byte("{}")}, false},
 		{"a request the explorer sends to a service", nats.Msg{Subject: "pricing.quote", Reply: "_INBOX.abc.r.2"}, false},
+		{"an acknowledgement", nats.Msg{Subject: "$JS.ACK.ORDERS.c.1.2.3.4.0"}, true},
+		{"an answer to the server's MQTT side", nats.Msg{Subject: "$MQTT.JSA.srv.MS.abc", Data: []byte("{}")}, true},
+		{"a stored MQTT message", nats.Msg{Subject: "$MQTT.msgs.plant.temp", Data: []byte("21")}, false},
 		{"a publish", nats.Msg{Subject: "plant.temp", Data: []byte("21")}, false},
 		{"a status header with a body", nats.Msg{Subject: "x", Header: status, Data: []byte("1")}, false},
 	}

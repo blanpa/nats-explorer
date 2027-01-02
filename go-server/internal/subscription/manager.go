@@ -34,6 +34,10 @@ const (
 	BatchInterval              = 100 * time.Millisecond
 	TreeUpdateInterval         = 500 * time.Millisecond
 	StatsInterval              = time.Second
+	// inboxPruneInterval is how often idle inboxes leave the tree, and
+	// inboxIdle how long one has to be silent for that.
+	inboxPruneInterval = time.Minute
+	inboxIdle          = 10 * time.Minute
 	// rateSamples is how many one-second counts the reported rate averages.
 	rateSamples = 3
 	// shardQueue is the hand-off buffer (in batches) between a subscription's
@@ -398,6 +402,7 @@ func (m *Manager) Start(nc *nats.Conn, subjects []string) error {
 	go m.loop(stopCh, BatchInterval, m.flushBatches)
 	go m.treeLoop(stopCh)
 	go m.loop(stopCh, StatsInterval, m.tick)
+	go m.loop(stopCh, inboxPruneInterval, func() { m.pruneInboxes(time.Now()) })
 
 	return nil
 }
@@ -435,9 +440,11 @@ func (m *Manager) setOwnInbox(nc *nats.Conn) {
 //     the explorer to an ordinary subject is someone's traffic and stays;
 //   - the server's control messages to an inbox: a heartbeat, flow control,
 //     "no responders", a pull request's timeout. They have a status and no
-//     payload.
+//     payload;
+//   - acknowledgements and the answers to a server's own MQTT calls, see
+//     oneTimeSubject.
 func ownTraffic(msg *nats.Msg, inbox *string) bool {
-	if strings.HasPrefix(msg.Reply, "$JS.ACK.") {
+	if strings.HasPrefix(msg.Reply, "$JS.ACK.") || oneTimeSubject(msg.Subject) {
 		return true
 	}
 	if len(msg.Data) == 0 && msg.Header != nil && msg.Header.Get("Status") != "" {
@@ -450,6 +457,32 @@ func ownTraffic(msg *nats.Msg, inbox *string) bool {
 		return true
 	}
 	return strings.HasPrefix(msg.Subject, "$") && strings.HasPrefix(msg.Reply, *inbox)
+}
+
+// oneTimeSubject tells the subjects the server makes up for a single message:
+// the acknowledgement of a delivery, which names that delivery, and the answer
+// to a JetStream call of its MQTT side. One MQTT message with QoS 1 leaves
+// several of them, and none is ever seen again.
+func oneTimeSubject(subject string) bool {
+	return strings.HasPrefix(subject, "$JS.ACK.") || strings.HasPrefix(subject, "$MQTT.JSA.")
+}
+
+// pruneInboxes takes inboxes that fell silent out of the tree. A client may
+// use a new one for every request, so they would only ever accumulate. What
+// was received on them stays in the history.
+func (m *Manager) pruneInboxes(now time.Time) {
+	oldest := now.Add(-inboxIdle).UnixMilli()
+	var idle []string
+	for _, sh := range m.shards {
+		sh.mu.Lock()
+		for subject, st := range sh.subjects {
+			if strings.HasPrefix(subject, "_INBOX.") && (st.Last == nil || st.Last.Timestamp < oldest) {
+				idle = append(idle, subject)
+			}
+		}
+		sh.mu.Unlock()
+	}
+	m.Forget(idle)
 }
 
 // work drains a shard's queue until the manager stops.

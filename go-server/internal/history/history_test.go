@@ -242,3 +242,22 @@ func TestBranchAndSearchPageBackwards(t *testing.T) {
 		t.Fatalf("nothing is older than the first message, got %d", len(got))
 	}
 }
+
+// Subjects that are used once must not outlive their message: a server with
+// MQTT clients makes up hundreds of thousands of them a day.
+func TestEvictedSubjectsAreForgotten(t *testing.T) {
+	s := NewMemStoreShards(64<<10, 0, 1)
+	for i := 1; i <= 5000; i++ {
+		s.Append("c", &message.Record{Subject: fmt.Sprintf("once.%d", i), Data: []byte("x"), Timestamp: int64(i), Sequence: uint64(i)})
+	}
+	st := s.Stats("c")
+	if st.Messages == 0 || st.Messages == 5000 {
+		t.Fatalf("messages = %d, want some evicted and some kept", st.Messages)
+	}
+	if st.Subjects != st.Messages {
+		t.Fatalf("subjects = %d, want one per kept message (%d)", st.Subjects, st.Messages)
+	}
+	if got := s.Subject("c", "once.5000", 10, 0); len(got) != 1 {
+		t.Fatalf("newest subject has %d messages, want 1", len(got))
+	}
+}
