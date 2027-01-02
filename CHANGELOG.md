@@ -4,6 +4,8 @@ All notable changes to NATS Explorer. The format follows [Keep a Changelog](http
 
 ## [Unreleased]
 
+## [0.8.2] - 2027-01-02
+
 ### Fixed
 - **Memory and CPU on servers with MQTT clients.** Every MQTT message with QoS 1 leaves acknowledgements and API answers on subjects that are used once (`$JS.ACK.…`, `$MQTT.JSA.…`). Both servers kept every one of them, until after some hours the Go server spent two cores on freeing memory. They are bookkeeping and no longer recorded, the in-memory history forgets a subject with its last message, and an inbox leaves the tree after ten minutes of silence
 
